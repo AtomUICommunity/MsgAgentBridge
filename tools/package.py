@@ -52,6 +52,15 @@ def atom_license():
                 if (path := Path(folder) / assets["libraries"][atom]["path"] / "LICENSE").exists())
 
 
+def verify_windows_icon(path):
+    # Windows 快捷方式读取 EXE 的图标资源，无法使用 Avalonia 的窗口图标。
+    import ctypes
+    count = ctypes.windll.shell32.ExtractIconExW
+    count.restype = ctypes.c_uint
+    if count(str(path), -1, None, None, 0) in (0, 0xffffffff):
+        raise ValueError(f"无法读取 Windows 图标 {path}")
+
+
 def pack_release(rid, source):
     subprocess.run(["dotnet", "publish", project, "-c", "Release", "-r", rid,
                     "--self-contained", "-o", source],
@@ -78,9 +87,14 @@ def pack_release(rid, source):
             plist = Path(temp) / "Info.plist"
             plist.write_bytes(plistlib.dumps(info))
             command.extend(["--plist", plist])
-        if rid.startswith("linux"):
+        if rid.startswith("win"):
+            verify_windows_icon(source / exe)
+            command.extend(["--icon", project.parent / "Assets/Bridge.ico"])
+        elif rid.startswith("linux"):
             command.extend(["--icon", project.parent / "Assets/Bridge.png"])
         subprocess.run(command, cwd=root, check=True)
+        if rid.startswith("win"):
+            verify_windows_icon(output / "MsgAgentBridge-win-x64-Setup.exe")
         feed = output / f"releases.{rid}.json"
         release, = json.loads(feed.read_text(encoding="utf-8-sig"))["Assets"]
         package = output / release["FileName"]
