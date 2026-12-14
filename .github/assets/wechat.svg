@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="372" viewBox="0 0 520 372" role="img" aria-labelledby="title desc">
+  <title id="title">微信多选转发示意图</title>
+  <desc id="desc">勾选三条订单导出需求后，点击底部逐条转发左侧的转发到 AI，进入中间商预览。</desc>
+  <defs>
+    <g id="check">
+      <circle r="10" fill="#08B769"/>
+      <path d="M-4.5 0l3 3.3L5-3.5" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="mountain">
+      <rect width="36" height="36" rx="6" fill="#CDE8F5"/>
+      <circle cx="24" cy="10" r="5" fill="#FFBF66"/>
+      <path d="M3 24L13 11L21 21L26 16L33 24Q17 35 3 24" fill="#468297"/>
+      <path d="M5 24Q17 14 31 25Q16 34 5 24" fill="#295F6B"/>
+    </g>
+    <g id="flower">
+      <rect width="36" height="36" rx="6" fill="#FFE5CA"/>
+      <path d="M18 20V30M18 28Q10 28 9 23Q16 22 18 28M18 26Q21 20 27 21Q26 26 18 26" stroke="#448472" fill="#448472"/>
+      <path d="M18 9C22 3 29 9 24 14C31 17 25 24 19 20C16 27 7 21 12 16C4 13 11 5 18 9" fill="#E76F55"/>
+      <circle cx="18" cy="14.5" r="4" fill="#FFF6B9"/>
+    </g>
+  </defs>
+
+  <rect x="1" y="1" width="518" height="370" rx="13" fill="#F4F4F4" stroke="#D9DFE7"/>
+  <path d="M1 51H519 M1 285H519" stroke="#DFE3E9"/>
+  <g font-family="'Microsoft YaHei UI','PingFang SC','Noto Sans CJK SC',sans-serif" fill="#21272F">
+    <g font-size="16" font-weight="600">
+      <rect x="18" y="17" width="5" height="18" rx="2.5" fill="#08B769"/>
+      <text x="33" y="32">微信</text>
+      <text x="86" y="32" font-weight="400">订单中心项目群 (6)</text>
+    </g>
+    <g fill="#5C6672"><circle cx="473" cy="26" r="2"/><circle cx="481" cy="26" r="2"/><circle cx="489" cy="26" r="2"/></g>
+    <g transform="translate(0 86)">
+      <use href="#check" x="28" y="10"/>
+      <use href="#mountain" x="46" y="-6"/>
+      <text x="96" y="-7" font-size="13" fill="#657080">小周</text>
+      <rect x="95" y="0" width="319" height="38" rx="7" fill="#FFFFFF"/>
+      <path d="M95 11l-6 6 6 6Z" fill="#FFFFFF"/>
+      <text x="107" y="25" font-size="16">订单号用 Excel 打开会变成科学计数法。</text>
+    </g>
+    <g transform="translate(0 159)">
+      <use href="#check" x="28" y="10"/>
+      <use href="#flower" x="440" y="-6"/>
+      <rect x="173" y="0" width="252" height="38" rx="7" fill="#95EC69"/>
+      <path d="M425 11l6 6 -6 6Z" fill="#95EC69"/>
+      <text x="185" y="25" font-size="16">那就按文本保存，保留开头的 0。</text>
+    </g>
+    <g transform="translate(0 232)">
+      <use href="#check" x="28" y="10"/>
+      <use href="#mountain" x="46" y="-6"/>
+      <text x="96" y="-7" font-size="13" fill="#657080">小周</text>
+      <rect x="95" y="0" width="214" height="38" rx="7" fill="#FFFFFF"/>
+      <path d="M95 11l-6 6 6 6Z" fill="#FFFFFF"/>
+      <text x="107" y="25" font-size="16">超过一万条要分批导出吗？</text>
+    </g>
+    <g fill="none" stroke="#222" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="59" y="297" width="68" height="63" rx="9" fill="#FF6347" fill-opacity=".04" stroke="#EC5338" stroke-width="2.5"/>
+      <path transform="translate(82 306)" stroke-width="1.5" d="M2 17 C2 10 5 6 11 6 L11 2 L20 9 L16 12 M2 17 Q5 12 11 12 M15 13 Q15.6 16.4 19 17 Q15.6 17.6 15 21 Q14.4 17.6 11 17 Q14.4 16.4 15 13 Z"/>
+      <path transform="translate(158 306)" d="M2 19Q2 7 11 7V2L20 11L11 20V15Q6 14 2 19Z"/>
+      <path transform="translate(230 306)" d="M3 14Q3 7 11 7V3L19 10L11 16V12Q6 11 3 14Z M3 20H19"/>
+      <rect x="304" y="311" width="14" height="16" rx="2"/><path d="M309 311V309Q309 307 311 307H321Q323 307 323 309V321Q323 323 321 323H318"/>
+      <path d="M470 320L484 334M484 320L470 334" stroke="#67717D"/>
+    </g>
+    <g text-anchor="middle" font-size="13">
+      <text x="93" y="347" font-weight="500">转发到 AI</text>
+      <text x="169" y="347">逐条转发</text>
+      <text x="241" y="347">合并转发</text>
+      <text x="313" y="347">复制</text>
+      <text x="390" y="331" font-size="20" fill="#67717D">···</text>
+    </g>
+    <path transform="translate(114 319)" d="M0 0L2 22L7 17L12 26L16 24L11 15L18 14Z" fill="#212833" stroke="white" stroke-width="1.5" stroke-linejoin="round"/>
+  </g>
+</svg>

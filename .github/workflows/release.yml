@@ -1,0 +1,66 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      matrix:
+        include:
+          - { rid: win-x64, runner: windows-latest }
+          - { rid: linux-x64, runner: ubuntu-latest }
+          - { rid: osx-x64, runner: macos-15 }
+          - { rid: osx-arm64, runner: macos-15 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        run: dotnet test MsgAgentBridge.slnx -c Release
+      - shell: bash
+        run: python tools/package.py --rid ${{ matrix.rid }} --tag "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.rid }}
+          path: artifacts/releases/*/${{ matrix.rid }}/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: Publish all channels together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir release
+          find packages -type f ! -name 'assets.*.json' -exec cp -t release {} +
+          cd release
+          for rid in win-x64 linux-x64 osx-x64 osx-arm64; do
+            test -f "releases.$rid.json"
+            test -f "$(jq -r '.Assets[0].FileName' "releases.$rid.json")"
+          done
+          sha256sum * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes ./*

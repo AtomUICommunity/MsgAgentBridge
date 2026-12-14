@@ -1,0 +1,220 @@
+<Window xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="clr-namespace:AtomUI.Desktop.Controls;assembly=AtomUI.Desktop.Controls"
+    xmlns:vm="using:MsgAgentBridge.Presentation.ViewModels"
+    xmlns:model="using:MsgAgentBridge.Routing.Models"
+    xmlns:contracts="using:MsgAgentBridge.Routing.Contracts"
+    x:Class="MsgAgentBridge.Presentation.Views.MainWindow" x:DataType="vm:MainViewModel"
+    Title="MsgAgentBridge" Icon="/Assets/Bridge.png" Width="1030" Height="720" MinWidth="850" MinHeight="640"
+    Background="#F3F6FA" Foreground="#192B45" WindowStartupLocation="CenterScreen"
+    FontFamily="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+  <Window.Styles>
+    <Style Selector="Button.tool">
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Foreground" Value="#39516E"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="Padding" Value="9,4"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.paste">
+      <Setter Property="Foreground" Value="#115BD2"/>
+      <Setter Property="Background" Value="#EBF3FF"/>
+    </Style>
+    <Style Selector="Path.icon">
+      <Setter Property="Width" Value="18"/>
+      <Setter Property="Height" Value="18"/>
+      <Setter Property="Stroke" Value="#2667DA"/>
+      <Setter Property="StrokeThickness" Value="1.6"/>
+      <Setter Property="StrokeLineCap" Value="Round"/>
+      <Setter Property="StrokeJoin" Value="Round"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Foreground" Value="#364963"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Border Background="White" Padding="22,13" BorderBrush="#DFE6F0" BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="11">
+        <Image Source="/Assets/Bridge.png" Width="34" Height="34"/>
+        <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="19" FontWeight="Bold" Text="MsgAgentBridge"/>
+        <TextBlock Grid.Column="2" Classes="hint" x:Name="VersionLabel" VerticalAlignment="Center"/>
+        <Button Grid.Column="3" x:Name="SettingsButton" Classes="tool" ToolTip.Tip="转发设置与版本更新">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Path Classes="icon" Stroke="#39516E" Data="M2,5 H5 M9,5 H16 M2,13 H10 M14,13 H16 M5,5 A2,2 0 1 1 9,5 A2,2 0 1 1 5,5 M10,13 A2,2 0 1 1 14,13 A2,2 0 1 1 10,13"/>
+            <TextBlock Text="设置" VerticalAlignment="Center"/>
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedRight">
+              <StackPanel Width="280" Spacing="12">
+                <TextBlock Classes="heading" Text="设置"/>
+                <StackPanel x:Name="StartupSection" Spacing="3" IsVisible="False">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Classes="label" Text="开机自动启动"/>
+                    <ToggleSwitch x:Name="StartupSwitch" Grid.Column="1" OnContent="" OffContent=""
+                                  AutomationProperties.Name="开机自动启动"/>
+                  </Grid>
+                  <TextBlock x:Name="StartupHint" Classes="hint" Text="登录 Windows 后在托盘运行，不弹出主窗口。"/>
+                </StackPanel>
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="label" Text="显示转发悬浮按钮"/>
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding Floating, Mode=TwoWay}" OnContent="" OffContent=""
+                                AutomationProperties.Name="显示转发悬浮按钮"/>
+                </Grid>
+                <TextBlock Classes="hint" Text="最小化或关闭主窗口可收至托盘。" IsVisible="{Binding CanMinimizeToTray}"/>
+                <Button x:Name="UpdateButton" IsVisible="False" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center" Content="检查更新"/>
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="1" ColumnDefinitions="1.64*,1*" ColumnSpacing="16" Margin="20,18,20,0">
+      <Grid IsEnabled="{Binding !Busy}" RowDefinitions="*,Auto" RowSpacing="14">
+          <Border Classes="card">
+            <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Path Classes="icon" Data="M4 2 H14 Q16 2 16 4 V11 Q16 13 14 13 H8 L4 16 V13 Q2 13 2 11 V4 Q2 2 4 2 Z M5.5 6 H12.5 M5.5 9.5 H10"/>
+                  <TextBlock Classes="heading" Text="聊天预览"/>
+                </StackPanel>
+                <Button Grid.Column="1" Classes="tool" Content="清空" Command="{Binding ClearCommand}"
+                        ToolTip.Tip="清空聊天、图片和任务要求"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                  <Button Classes="tool paste" Content="粘贴" CornerRadius="6,0,0,6" Padding="12,4" Command="{Binding PasteCommand}"/>
+                  <Button Classes="tool paste" x:Name="ImportButton" CornerRadius="0,6,6,0" Padding="7,4"
+                          BorderThickness="1,0,0,0" BorderBrush="#D0E2FA"
+                          ToolTip.Tip="更多导入方式" AutomationProperties.Name="更多导入方式">
+                    <Path Width="12" Height="10" Data="M1,3 L6,8 L11,3" Stroke="#115BD2" StrokeThickness="1.6"/>
+                    <Button.Flyout>
+                      <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="导入文件…" Command="{Binding FilesCommand}"/>
+                      </MenuFlyout>
+                    </Button.Flyout>
+                  </Button>
+                </StackPanel>
+              </Grid>
+              <TextBox Grid.Row="1" Text="{Binding Quote}" MaxLength="50000" VerticalContentAlignment="Top" FontSize="15" LineHeight="24"
+                       PlaceholderText="粘贴聊天记录，或在微信、企业微信多选消息后点击「转发到 AI」。"/>
+                <ItemsControl Grid.Row="2" ItemsSource="{Binding Pictures}" HorizontalAlignment="Left">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:Picture">
+                      <Border CornerRadius="7" Background="#EFF3F9" BorderBrush="#DCE4EE" BorderThickness="1" Padding="3" Margin="0,0,6,0">
+                        <Grid>
+                          <Image Source="{Binding Preview}" MaxWidth="80" Height="58" Stretch="Uniform">
+                            <ToolTip.Tip>
+                              <Image Source="{Binding Preview}" MaxWidth="480" MaxHeight="320" Stretch="Uniform"/>
+                            </ToolTip.Tip>
+                          </Image>
+                          <Button HorizontalAlignment="Right" VerticalAlignment="Top" ToolTip.Tip="移除图片"
+                                  Background="White" CornerRadius="10" Padding="0" Width="20" Height="20" Content="×"
+                                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                  Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).RemoveCommand}"
+                                  CommandParameter="{Binding}"/>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                <TextBlock Classes="hint" Text="请核对聊天内容，移除无关信息。"/>
+                <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Quote.Length, StringFormat='{}{0} 字符'}"/>
+                <TextBlock Grid.Column="2" Classes="hint" Text="{Binding Pictures.Count, StringFormat='{}{0} 张图片'}"/>
+              </Grid>
+            </Grid>
+          </Border>
+          <Border Grid.Row="1" Classes="card">
+            <Grid RowDefinitions="Auto,Auto" RowSpacing="12">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Path Classes="icon" Data="M2 16 L3 12 L12.5 2.5 Q14 1 15.5 2.5 Q17 4 15.5 5.5 L6 15 Z M11 4 L14 7 M10 16 H16"/>
+                <TextBlock Classes="heading" Text="任务要求"/>
+                <TextBlock Classes="hint" Text="选填" VerticalAlignment="Center"/>
+              </StackPanel>
+              <TextBox Grid.Row="1" Height="78" MaxLength="8000" Text="{Binding Instruction}" VerticalContentAlignment="Top"
+                       PlaceholderText="留空时，AI 会整理聊天要点和待办事项。"/>
+            </Grid>
+          </Border>
+      </Grid>
+      <Border Grid.Column="1" Classes="card">
+        <Grid RowDefinitions="*,Auto" RowSpacing="12">
+          <ScrollViewer AllowAutoHide="False">
+            <StackPanel Spacing="10" IsEnabled="{Binding !Busy}">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Path Classes="icon" Data="M2 7 L16 2 L11 16 L8 10 Z M8 10 L16 2"/>
+                  <TextBlock Classes="heading" Text="发送目标"/>
+                </StackPanel>
+                <Button Grid.Column="1" Classes="tool" Margin="0,0,-8,0" Command="{Binding RefreshCommand}" ToolTip.Tip="重新加载项目列表">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <Path Classes="icon" Stroke="#39516E" Data="M15 7 A6.3 6.3 0 1 0 14.7 12 M15 3 V7 H11"/>
+                    <TextBlock Text="刷新" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+              </Grid>
+              <TextBlock Text="AI 客户端" Classes="label" Margin="0,6,0,0"/>
+              <ComboBox ItemsSource="{Binding Agents}" SelectedItem="{Binding SelectedAgent}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="contracts:IAgent"><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0" IsVisible="{Binding SelectedAgent.RequiresProject}">
+                <TextBlock Text="项目" Classes="label"/>
+                <Button Grid.Column="1" Classes="tool" Foreground="#115BD2" Padding="6,0" Margin="0,0,-6,0" Height="22"
+                        IsEnabled="{Binding !Loading}" Command="{Binding ChooseFolderCommand}">
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Path Classes="icon" Data="M2 5 V4 Q2 3 3 3 H7 L9 5 H15 Q16 5 16 6 V14 Q16 15 15 15 H3 Q2 15 2 14 Z M2 8 H16"/>
+                    <TextBlock Text="选择目录" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+              </Grid>
+              <ComboBox ItemsSource="{Binding Projects}" SelectedItem="{Binding SelectedProject}" PlaceholderText="选择项目"
+                        IsVisible="{Binding SelectedAgent.RequiresProject}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="model:Project">
+                    <StackPanel MaxWidth="460" ToolTip.Tip="{Binding}">
+                      <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Classes="hint" Text="{Binding Root}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <TextBlock Text="对话" Classes="label" Margin="0,8,0,0" IsVisible="{Binding NeedsThread}"/>
+              <ComboBox ItemsSource="{Binding Conversations}" SelectedItem="{Binding SelectedConversation}"
+                        IsVisible="{Binding NeedsThread}" IsEnabled="{Binding !Loading}" PlaceholderText="选择对话或新建">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="model:Conversation">
+                    <StackPanel MaxWidth="460" ToolTip.Tip="{Binding}">
+                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Classes="hint" Text="{Binding Id}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" Height="3"/>
+              <TextBlock Classes="hint" Text="{Binding AgentHint}" LineHeight="21"/>
+            </StackPanel>
+          </ScrollViewer>
+          <StackPanel Grid.Row="1" Spacing="8" IsEnabled="{Binding !Busy}">
+            <ProgressBar IsVisible="{Binding Busy}" IsIndeterminate="True" Height="3"/>
+            <ui:Button x:Name="SendButton" Content="{Binding SendLabel}" ButtonType="Primary" Height="44" HorizontalAlignment="Stretch"
+                       Command="{Binding SendCommand}" IsEnabled="{Binding !Loading}"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="22,12,22,14">
+      <Path Classes="icon" Stroke="#687E99" Data="M9 2 A7 7 0 1 1 9 16 A7 7 0 1 1 9 2 M9 8 V12 M9 5.5 V5.7"/>
+      <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Status}" VerticalAlignment="Center"/>
+      <SelectableTextBlock Grid.Column="2" MaxWidth="310" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Receipt}"
+                           Foreground="#08755F" FontSize="13" Text="{Binding Receipt}"/>
+      <HyperlinkButton Grid.Column="3" Padding="0" Content="打开对话 ↗" IsVisible="{Binding ReceiptLink, Converter={x:Static ObjectConverters.IsNotNull}}" NavigateUri="{Binding ReceiptLink}"/>
+    </Grid>
+  </Grid>
+</Window>

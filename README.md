@@ -1,0 +1,141 @@
+<p align="center">
+  <img src="src/MsgAgentBridge/Assets/Bridge.png" width="64" height="64" alt="">
+</p>
+
+<h1 align="center">中间商 · MsgAgentBridge</h1>
+
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+
+<p align="center"><strong>把微信、企业微信里沟通需求的聊天记录，直接转发给 AI。</strong></p>
+
+<p align="center">
+  <a href="https://github.com/NaChoFan/MsgAgentBridge/releases/latest">下载最新版</a> ·
+  <a href="#使用示例">使用示例</a> ·
+  <a href="#快速上手">快速上手</a> ·
+  <a href="#支持的客户端">支持的客户端</a> ·
+  <a href="https://github.com/NaChoFan/MsgAgentBridge/issues">反馈问题</a> ·
+  <a href="#开源致谢">开源致谢</a> ·
+  <a href="LICENSE">MIT</a>
+</p>
+
+需求在群里聊，代码在项目里写。**中间商**把两边接起来，省去逐条复制消息、整理截图和重新描述需求的工夫。你可以把选中的图文发给 Codex 或支持 ACP 的 AI 客户端，继续项目里的已有对话，也可以新建对话。
+
+## 使用示例
+
+**第一步，在微信或企业微信里选中需求。** 在 Windows 桌面客户端进入多选，勾选相关消息，点击「逐条转发」左侧的 **「转发到 AI」**。这一步只把消息带入预览。
+
+<p align="center">
+  <img width="49%" src=".github/assets/wechat.svg" alt="微信多选示意图，勾选订单号格式相关消息，点击底部红框中的转发到 AI">
+  <img width="49%" src=".github/assets/wecom.svg" alt="企业微信多选示意图，勾选订单导出范围相关消息，点击底部红框中的转发到 AI">
+</p>
+
+**第二步，在中间商里核对并发送。** 例如，大家已经确定导出订单时要保留订单号开头的 0，但还没决定超过一万条时是否分批。选好项目和对话后，在「任务要求」里写下你希望 AI 做的事。
+
+> 把已确定的导出规则整理成验收清单，每条配一个测试用例。单独列出还没定下来的问题，不要替团队做决定。
+
+![中间商主窗口示例，左侧预览订单导出需求并填写任务，右侧选择订单中心项目和新对话](.github/assets/preview.png)
+
+*微信和企业微信配图为操作示意图，按钮位置可能随客户端版本和窗口大小变化。主窗口截图使用虚构的聊天内容和示例项目。*
+
+## 下载与安装
+
+| 平台 | 下载最新版 | 使用方式 |
+| --- | --- | --- |
+| Windows x64 | [安装版](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-win-x64-Setup.exe) · [便携版](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-win-x64-Portable.zip) | 支持微信和企业微信多选导入、粘贴、文件导入 |
+| macOS Apple Silicon | [安装包](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-arm64-Setup.pkg) · [便携版](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-arm64-Portable.zip) | 粘贴或导入文件 |
+| macOS Intel | [安装包](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-x64-Setup.pkg) · [便携版](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-x64-Portable.zip) | 粘贴或导入文件 |
+| Linux x64 | [AppImage](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-linux-x64.AppImage) | 添加执行权限后运行，粘贴或导入文件 |
+
+发布包自带 .NET 运行时。当前安装包未签名，可对照 [SHA256SUMS.txt](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/SHA256SUMS.txt) 核对下载文件。
+
+- **Windows 多选导入**需要 Windows 10 版本 2004（内部版本 19041）或更高版本。便携版请完整解压，运行顶层的 `MsgAgentBridge.exe`，保留同目录的 `Update.exe` 和 `current` 文件夹。
+- **Windows 开机启动**默认关闭，可在右上角「设置」里开启。登录后程序会在托盘运行，点击托盘图标即可打开主窗口。
+- **自动更新**会在启动时和每隔 6 小时检查 GitHub 正式版，下载后下次启动时安装。在 Windows 上，请从托盘菜单选择「退出」后重新打开。
+
+## 快速上手
+
+1. **准备客户端。** 在本机安装并登录想用的 AI 客户端。只想生成一段可粘贴的文本时，选择「其他客户端 · 仅复制文本」即可。
+2. **导入聊天。** 在 Windows 微信或企业微信中多选消息，点击多选栏旁的「转发到 AI」。这一步只导入预览。也可以在主窗口点击「粘贴」，或通过旁边的下拉菜单选择「导入文件」。
+3. **核对并写任务。** 检查消息顺序、首尾和图片，删去无关或敏感内容。任务留空时，默认请 Agent 整理聊天要点与待办。
+4. **选择去向。** 选中客户端和项目，再选已有对话或「在此项目中新建对话」。**点击「发送」会直接提交，没有二次确认。**结果在目标客户端中查看。
+
+## 支持的客户端
+
+| 方式 | 示例 | 能做什么 |
+| --- | --- | --- |
+| Codex | Codex 桌面版附带的 CLI 或独立 CLI | 按项目或工作目录选择对话，发送文字和图片。桥接器为本次请求指定只读沙箱。 |
+| Agent Client Protocol（ACP） | Claude Code、Gemini CLI、Cursor Agent、OpenCode 等 | 需要安装对应的 ACP 命令或适配器。能否列出、恢复对话及接收图片取决于客户端声明的能力。 |
+| 手动粘贴 | VS Code、Cursor、Windsurf、Trae 及其他客户端 | 只复制任务和引用文本，可打开选定的项目。需要自行在目标对话中粘贴并发送。 |
+
+完整的客户端与启动命令见 [AgentCatalog.cs](src/MsgAgentBridge/Routing/Services/AgentCatalog.cs)。例如，Cursor Agent 可以通过 ACP 直发，选择 Cursor 编辑器时则会复制文本并打开项目。
+
+## 使用边界与隐私
+
+- **导入范围。** Windows 悬浮按钮开启时，程序会在本机检测前台聊天窗口的多选工具栏。点击后优先使用客户端复制或系统选区，可能覆盖剪贴板。必要时会对可见的勾选消息做本机文字识别，也会按文件名查找企业微信缓存中的图片。
+- **发送范围。** 任务和聊天引用会分开组织。点击「发送」后，预览中的图文会交给所选 Agent，可能由其配置的云端服务处理并保存在对话中。请只发送有权分享的内容。ACP 客户端已获准使用的工具仍可能生效。
+- **容量限制。** 每次最多 50,000 个聊天字符、8 张图片，图片合计不超过 12 MB。可导入 `.txt`、`.md`、`.png`、`.jpg`、`.jpeg` 和 `.webp` 文件。
+
+## 常见问题
+
+<details>
+<summary>没有看到悬浮按钮，或者导入内容不完整？</summary>
+
+请先确认使用的是 Windows 桌面客户端，且「设置 → 显示转发悬浮按钮」已开启。让聊天窗口保持在前台，完整露出多选工具栏。不同客户端版本的复制能力和界面布局可能不同。
+
+客户端的批量复制或系统选区可以包含屏幕外的消息。如果只能识别当前画面，中间商会提示可见的勾选条数，并保持聊天窗口的位置。请核对预览，缺少的文字或原图可以粘贴或导入文件补充。提取期间再次点击悬浮按钮可以取消。
+
+</details>
+
+<details>
+<summary>找不到客户端、项目或已有对话？</summary>
+
+先确认客户端能独立运行并已登录，再点「刷新」。项目没有列出时可用「选择目录」。对话列表按项目或工作目录筛选，部分 ACP 客户端仅支持新建对话。
+
+有特殊安装路径时可设置以下环境变量，完全退出程序后重新启动。
+
+| 变量 | 用途 |
+| --- | --- |
+| `MSGAGENTBRIDGE_CODEX` | Codex 可执行文件的绝对路径 |
+| `MSGAGENTBRIDGE_ACP` | 自定义 ACP 客户端可执行文件的绝对路径 |
+| `MSGAGENTBRIDGE_ACP_ARGS` | 自定义 ACP 启动参数，使用 JSON 字符串数组，如 `["--acp"]` |
+| `MSGBRIDGE_WXWORK_FILES` | 企业微信数据根目录，默认查找「文档」下的 `WXWork` |
+
+</details>
+
+## 本地开发
+
+安装 .NET 10 SDK 后，在仓库根目录运行以下命令。
+
+```sh
+dotnet restore MsgAgentBridge.slnx
+dotnet test MsgAgentBridge.slnx
+dotnet run --project src/MsgAgentBridge
+```
+
+安装 Python 3 和 Codex CLI 后，还可运行 `python tests/loopback.py`，使用隔离的配置目录和本地模拟服务测试新建、续发、图片及失败处理。勾选识别测试使用合成图像，无需提供聊天截图。
+
+- [Capture](src/MsgAgentBridge/Capture) 负责工具栏识别、消息和图片导入。
+- [Routing](src/MsgAgentBridge/Routing) 负责客户端发现、任务与引用文本的组织，以及手动复制。
+- [Codex](src/MsgAgentBridge/Codex) 和 [Acp](src/MsgAgentBridge/Acp) 负责项目、对话和消息投递。
+- [Presentation](src/MsgAgentBridge/Presentation) 包含 Avalonia 窗口和视图模型。
+
+欢迎通过 [Issues](https://github.com/NaChoFan/MsgAgentBridge/issues) 反馈兼容性问题。请附操作系统、微信或企业微信版本、显示缩放比例和复现步骤。请用虚构消息复现，避免上传真实聊天、账号信息或访问令牌。
+
+## 开源致谢
+
+感谢以下开源项目的作者、维护者和贡献者。中间商从识别多选按钮到把需求送进 AI 对话，都离不开你们的工作。
+
+| 开源项目 | 在中间商里的用途 |
+| --- | --- |
+| [.NET](https://github.com/dotnet/runtime) · [Avalonia](https://github.com/AvaloniaUI/Avalonia) | 提供运行时、跨平台桌面窗口、托盘和剪贴板支持 |
+| [AtomUI](https://github.com/AtomUI/AtomUI) · [Ant Design](https://github.com/ant-design/ant-design) | 通过 AtomUI 的桌面控件和 Ant Design 主题呈现操作界面 |
+| [.NET Community Toolkit](https://github.com/CommunityToolkit/dotnet) | 使用 MVVM Toolkit 管理预览、目标选择和发送状态 |
+| [UIAutomation-Interop](https://github.com/FlaUI/UIAutomation-Interop) · [pyatspi2](https://github.com/GNOME/pyatspi2) | 分别接入 Windows 和 Linux 的辅助功能接口，定位多选工具栏 |
+| [SkiaSharp](https://github.com/mono/SkiaSharp) | 解码剪贴板图片、提取勾选的图片并为文字识别处理图像 |
+| [Codex](https://github.com/openai/codex) · [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol) | 通过 Codex app-server 和 ACP 连接本机 AI 客户端，创建或继续对话 |
+| [Velopack](https://github.com/velopack/velopack) | 生成安装包、便携包并从 GitHub Releases 获取更新 |
+| [xUnit.net](https://github.com/xunit/xunit) · [VSTest](https://github.com/microsoft/vstest) | 验证消息导入、图片匹配、对话选择和版本更新 |
+
+## 许可证
+
+中间商（MsgAgentBridge）的原创代码采用 [MIT 许可证](LICENSE)。第三方依赖各自遵循原项目的许可证。发布包中的 `AtomUI-LICENSE.txt` 收录了 AtomUI 随包提供的许可文本。

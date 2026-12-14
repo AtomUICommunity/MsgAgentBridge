@@ -1,0 +1,55 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="MsgAgentBridge.App" RequestedThemeVariant="Light">
+  <TrayIcon.Icons>
+    <TrayIcons>
+      <TrayIcon Icon="/Assets/Bridge.png" ToolTipText="MsgAgentBridge · 转发到 AI" Clicked="ShowMain">
+        <TrayIcon.Menu>
+          <NativeMenu>
+            <NativeMenuItem Header="打开 MsgAgentBridge" Click="ShowMain"/>
+            <NativeMenuItem Header="退出" Click="ExitApp"/>
+          </NativeMenu>
+        </TrayIcon.Menu>
+      </TrayIcon>
+    </TrayIcons>
+  </TrayIcon.Icons>
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="TextBlock.hint">
+      <Setter Property="Foreground" Value="#596B82"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="FontSize" Value="16"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#DCE4EE"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="20,16,20,18"/>
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="BorderBrush" Value="#D1DBE8"/>
+      <Setter Property="Padding" Value="12"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="LineHeight" Value="23"/>
+      <Setter Property="PlaceholderForeground" Value="#71839A"/>
+      <Setter Property="Background" Value="#FBFCFE"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="AcceptsReturn" Value="True"/>
+      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="BorderBrush" Value="#D1DBE8"/>
+      <Setter Property="MinHeight" Value="42"/>
+      <Setter Property="Padding" Value="12,8"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+  </Application.Styles>
+</Application>

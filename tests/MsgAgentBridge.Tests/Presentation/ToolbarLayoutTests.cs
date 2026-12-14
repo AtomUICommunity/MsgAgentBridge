@@ -1,0 +1,59 @@
+#if WINDOWS
+using Avalonia;
+using Avalonia.Controls;
+using MsgAgentBridge.Presentation.ViewModels;
+using MsgAgentBridge.Presentation.Views;
+using Xunit;
+
+namespace MsgAgentBridge.Tests.Presentation;
+
+/// <summary>以桌面实际主题加载转发浮窗。只检查界面布局，不显示窗口或调用聊天客户端。</summary>
+public sealed class ToolbarLayoutTests
+{
+    /// <summary>图标位于标题上方，提取期间同一按钮切换成取消入口。</summary>
+    [Fact]
+    public async Task SingleActionFitsInsideTheOverlay()
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Program.BuildAvaloniaApp().SetupWithoutStarting();
+                var desktop = new SimulatedDesktop();
+                using var vm = new MainViewModel([desktop], desktop) { Floating = false };
+                var owner = new MainWindow();
+                var window = new ToolbarWindow();
+                window.Attach(owner, vm);
+                try
+                {
+                    var button = Assert.IsType<Button>(window.Content);
+                    var area = new Size(window.Width, window.Height);
+                    button.Measure(area);
+                    button.Arrange(new Rect(area));
+                    Assert.True(button.IsVisible);
+                    Assert.Equal("转发到 AI", vm.CaptureCaption);
+                    Assert.Equal(new Rect(0, 0, 64, 56), button.Bounds);
+                    var stack = Assert.IsType<StackPanel>(button.Content);
+                    var icon = Assert.IsType<Avalonia.Controls.Shapes.Path>(stack.Children[0]);
+                    var label = Assert.IsType<TextBlock>(stack.Children[1]);
+                    Assert.NotNull(icon.Data);
+                    Assert.True(icon.Bounds.Height > 0 && icon.Bounds.Bottom < label.Bounds.Top);
+                    Assert.Equal("转发到 AI", label.Text);
+                    var forward = icon.Data;
+                    button.Classes.Set("capturing", true);
+                    vm.CaptureCaption = "取消 12";
+                    Assert.Equal("取消 12", label.Text);
+                    Assert.NotSame(forward, icon.Data);
+                }
+                finally { window.Close(); owner.Close(); }
+                completion.SetResult();
+            }
+            catch (Exception error) { completion.SetException(error); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+}
+#endif

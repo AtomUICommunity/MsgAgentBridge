@@ -1,0 +1,79 @@
+using Avalonia.Controls;
+using Avalonia.Input.Platform;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
+using MsgAgentBridge.Capture.Contracts;
+using MsgAgentBridge.Capture.Models;
+
+namespace MsgAgentBridge.Capture.Services;
+
+/// <summary>使用 Avalonia 系统接口显式导入，所有图片在预览前固定内容，不上传文件路径。</summary>
+/// <param name="owner">系统选择器所属的主窗口。</param>
+internal sealed class DesktopImporter(Window owner) : IImporter
+{
+    /// <summary>以单张 PNG 的形式固定当前画面，并丢弃输入的外部元数据。</summary>
+    /// <param name="bitmap">当前选择的图片。</param>
+    /// <returns>重新编码的图像。</returns>
+    private static byte[] Encode(Bitmap bitmap)
+    {
+        if ((long)bitmap.PixelSize.Width * bitmap.PixelSize.Height > 24_000_000)
+            throw new InvalidDataException("图片超过 2400 万像素，请先缩小。");
+        using var output = new MemoryStream();
+        bitmap.Save(output, PngBitmapEncoderOptions.Default);
+        return output.ToArray();
+    }
+
+    /// <inheritdoc/>
+    public async Task<ImportBatch> PasteAsync(uint? stamp)
+    {
+        if (stamp is { } check && (!OperatingSystem.IsWindows() || !WindowsSelection.Unchanged(check)))
+            throw new InvalidOperationException("剪贴板来源变化，请手动粘贴。");
+        var clipboard = owner.Clipboard ?? throw new InvalidOperationException("系统剪贴板不可用。");
+        var text = await clipboard.TryGetTextAsync();
+        // 剪贴板中图片与文本可能是同一内容的两种格式，均显示在预览中供用户取舍。
+        using var bitmap = await clipboard.TryGetBitmapAsync();
+        if (stamp is { } after && (!OperatingSystem.IsWindows() || !WindowsSelection.Unchanged(after)))
+            throw new InvalidOperationException("复制内容已变化，已放弃读取。");
+        if (bitmap == null && string.IsNullOrWhiteSpace(text))
+            throw new InvalidDataException("没有可用的文字或图片，请复制所选消息或导入文件。");
+        return new(text ?? "", bitmap == null ? [] : [Encode(bitmap)]);
+    }
+
+    /// <inheritdoc/>
+    public async Task<ImportBatch?> FilesAsync()
+    {
+        var files = await owner.StorageProvider.OpenFilePickerAsync(new()
+        {
+            Title = "选择聊天文本或图片", AllowMultiple = true,
+            FileTypeFilter = [new("文本和图片") { Patterns = ["*.txt", "*.md", "*.png", "*.jpg", "*.jpeg", "*.webp"] }]
+        });
+        if (files.Count == 0) return null;
+        var texts = new List<string>();
+        var images = new List<byte[]>();
+        foreach (var file in files)
+        {
+            await using var stream = await file.OpenReadAsync();
+            if (stream.Length > 12 * 1024 * 1024) throw new InvalidDataException("单个文件不能超过 12 MB。");
+            switch (Path.GetExtension(file.Name).ToLowerInvariant())
+            {
+                case ".txt" or ".md":
+                    using (var reader = new StreamReader(stream)) texts.Add(await reader.ReadToEndAsync());
+                    break;
+                case ".png" or ".jpg" or ".jpeg" or ".webp":
+                    using (var bitmap = new Bitmap(stream)) images.Add(Encode(bitmap));
+                    break;
+                default: throw new InvalidDataException("只支持 TXT、MD、PNG、JPG、WebP。");
+            }
+            if (images.Count > 8 || images.Sum(i => i.Length) > 12 * 1024 * 1024 || texts.Sum(t => t.Length) > 50000)
+                throw new InvalidDataException("超出导入上限，请分批选择。");
+        }
+        return new(string.Join(Environment.NewLine, texts), images);
+    }
+
+    /// <inheritdoc/>
+    public async Task<string?> FolderAsync()
+    {
+        var folders = await owner.StorageProvider.OpenFolderPickerAsync(new() { Title = "选择本地项目目录" });
+        return folders.FirstOrDefault()?.TryGetLocalPath();
+    }
+}

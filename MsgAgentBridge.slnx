@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/MsgAgentBridge/MsgAgentBridge.csproj" />
+  <Project Path="tests/MsgAgentBridge.Tests/MsgAgentBridge.Tests.csproj" />
+</Solution>

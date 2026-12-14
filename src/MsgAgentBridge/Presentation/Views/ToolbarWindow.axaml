@@ -1,0 +1,60 @@
+<Window xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:model="using:MsgAgentBridge.Capture.Models"
+    xmlns:vm="using:MsgAgentBridge.Presentation.ViewModels"
+    x:DataType="vm:MainViewModel"
+    x:Class="MsgAgentBridge.Presentation.Views.ToolbarWindow"
+    Title="MsgAgentBridge · 转发到 AI" Width="{x:Static model:Toolbar.ButtonWidth}" Height="{x:Static model:Toolbar.ButtonHeight}"
+    FontFamily="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" CanResize="False" ShowInTaskbar="False" Topmost="True"
+    WindowDecorations="None" ShowActivated="False" Background="Transparent" TransparencyLevelHint="Transparent">
+  <Window.Styles>
+    <Style Selector="Button.forward">
+      <!-- 保留极低的不透明度，让透明窗口的图文间隙也能接收点击。 -->
+      <Setter Property="Background" Value="#01000000"/>
+      <Setter Property="Foreground" Value="#222222"/>
+    </Style>
+    <Style Selector="Button.forward.dark">
+      <Setter Property="Foreground" Value="#E6E6E6"/>
+    </Style>
+    <Style Selector="Button.forward:pointerover">
+      <Setter Property="Background" Value="#10000000"/>
+    </Style>
+    <Style Selector="Button.forward:pressed">
+      <Setter Property="Background" Value="#20000000"/>
+    </Style>
+    <Style Selector="Button.forward.dark:pointerover">
+      <Setter Property="Background" Value="#18FFFFFF"/>
+    </Style>
+    <Style Selector="Button.forward.dark:pressed">
+      <Setter Property="Background" Value="#30FFFFFF"/>
+    </Style>
+    <Style Selector="Button.forward Path">
+      <Setter Property="Width" Value="22"/>
+      <Setter Property="Height" Value="22"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+      <Setter Property="Stroke" Value="{Binding #ForwardButton.Foreground}"/>
+      <Setter Property="StrokeThickness" Value="1.5"/>
+      <Setter Property="StrokeJoin" Value="Round"/>
+      <Setter Property="StrokeLineCap" Value="Round"/>
+      <Setter Property="Data" Value="M2 17 C2 10 5 6 11 6 L11 2 L20 9 L16 12 M2 17 Q5 12 11 12 M15 13 Q15.6 16.4 19 17 Q15.6 17.6 15 21 Q14.4 17.6 11 17 Q14.4 16.4 15 13 Z"/>
+    </Style>
+    <Style Selector="Button.capturing Path">
+      <Setter Property="Data" Value="M11 2 A9 9 0 1 0 11 20 A9 9 0 1 0 11 2 M8 8 L14 14 M8 14 L14 8"/>
+    </Style>
+  </Window.Styles>
+  <Button x:Name="ForwardButton" Classes="forward" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+          AutomationProperties.Name="{Binding CaptureCaption}" Click="OnForward"
+          ToolTip.Tip="将勾选的消息导入预览。提取期间再次点击可取消。">
+    <Button.Template>
+      <ControlTemplate>
+        <ContentPresenter Background="{TemplateBinding Background}" CornerRadius="7"
+                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                          Content="{TemplateBinding Content}"/>
+      </ControlTemplate>
+    </Button.Template>
+    <StackPanel Spacing="3">
+      <Path/>
+      <TextBlock FontSize="12" LineHeight="17" TextAlignment="Center" Text="{Binding CaptureCaption}"/>
+    </StackPanel>
+  </Button>
+</Window>
