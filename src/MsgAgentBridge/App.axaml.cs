@@ -6,6 +6,8 @@ using Avalonia.Input.Platform;
 using MsgAgentBridge.Routing.Services;
 using MsgAgentBridge.Presentation.ViewModels;
 using MsgAgentBridge.Presentation.Views;
+using MsgAgentBridge.Startup;
+using Avalonia.Threading;
 
 namespace MsgAgentBridge;
 
@@ -13,6 +15,9 @@ namespace MsgAgentBridge;
 public partial class App : Application
 {
     private MainWindow? main;
+
+    /// <summary>运行时持有的单实例服务，设计器加载时为空。</summary>
+    internal SingleInstance? Instance { get; init; }
 
     /// <summary>加载声明式资源与全局主题。</summary>
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
@@ -62,6 +67,8 @@ public partial class App : Application
                 vm.RefreshCommand.Execute(null);
             }
             window.Closed += (_, _) => { toolbar.Close(); vm.Dispose(); };
+            // 复用托盘恢复路径，保留草稿、已选项目和对话，不重复创建托盘或刷新数据。
+            Instance?.Listen(() => Dispatcher.UIThread.Post(window.RestoreFromTray));
         }
         base.OnFrameworkInitializationCompleted();
     }

@@ -71,7 +71,7 @@ internal static class ClipboardCopyButton
     /// <param name="anchor">检测阶段看到的工具栏锚点，用于确认按钮组没有移位。</param>
     /// <param name="token">用户取消后不再等待剪贴板。</param>
     /// <returns>客户端本次复制的原文和可选图片。来源或剪贴板序号发生变化时整体放弃。</returns>
-    internal static (string Text, byte[]? Image)? Press(ChatWindow client, Toolbar anchor, CancellationToken token)
+    internal static (string Text, IReadOnlyList<byte[]?> Images)? Press(ChatWindow client, Toolbar anchor, CancellationToken token)
     {
         if (client.Handle == 0 || anchor.Handle != client.Handle || anchor.Pitch <= 0)
         {
@@ -141,14 +141,12 @@ internal static class ClipboardCopyButton
                 CaptureTrace.Step("copy-button", "miss", "clipboard-foreign");
                 return null;
             }
-            var text = ClipboardReader.ReadText() ?? string.Empty;
-            byte[]? picture = null;
-            if (string.IsNullOrWhiteSpace(text) || text.Contains("[图片]", StringComparison.Ordinal))
-                picture = ClipboardReader.ReadImage(stamp, (int)pid);
+            var text = ClipboardReader.ReadText(stamp, (int)pid) ?? string.Empty;
+            var pictures = ClipboardReader.ReadImages(stamp, (int)pid, text);
             if (GetForegroundWindow() != client.Handle || ClipboardReader.OwnerProcessId() != (int)pid || ClipboardReader.Sequence() != stamp) return null;
-            if (string.IsNullOrWhiteSpace(text) && picture == null) return null;
-            CaptureTrace.Step("copy-button", "hit", $"chars={text.Length} image={picture != null}");
-            return (text, picture);
+            if (string.IsNullOrWhiteSpace(text) && !pictures.Any(p => p != null)) return null;
+            CaptureTrace.Step("copy-button", "hit", $"chars={text.Length} images={pictures.Count(p => p != null)}");
+            return (text, pictures);
         }
         CaptureTrace.Step("copy-button", "miss", "clipboard-unchanged");
         return null;

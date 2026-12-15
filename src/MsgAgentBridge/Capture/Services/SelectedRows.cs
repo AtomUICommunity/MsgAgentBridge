@@ -5,7 +5,7 @@ using SkiaSharp;
 
 namespace MsgAgentBridge.Capture.Services;
 
-/// <summary>仅在用户点击后工作。先确认勾选列，再按勾选行局部提取，永远不滚动、遍历聊天历史或识别整窗。</summary>
+/// <summary>仅在用户点击后处理当前视口。先确认勾选列，再按勾选行局部提取，不遍历聊天历史或识别整窗。</summary>
 internal static class SelectedRows
 {
     /// <summary>按工具栏中心反推聊天面板边缘。每行以独立勾选标记、选中底色和相邻空隙作为界限。</summary>
@@ -94,8 +94,8 @@ internal static class SelectedRows
         int limit = Math.Min(window.Width, Math.Max(approx + half, bar.X - window.Left));
         int? column = null;
         int step = (int)(74 * scale);
-        int max = window.Work ? 5 : 0;
-        for (int i = 0; i <= max; i++)
+        // 微信群聊右侧展开成员栏时，按窗口宽度计算的勾选列同样会偏左。
+        for (int i = 0; i <= 5; i++)
         {
             int left = Math.Max(0, approx - half + i * step);
             int right = Math.Min(limit, approx + half + i * step);

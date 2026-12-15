@@ -2,6 +2,8 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using System.Diagnostics;
+using System.Runtime.Versioning;
 using MsgAgentBridge.Capture.Contracts;
 using MsgAgentBridge.Capture.Models;
 
@@ -28,6 +30,12 @@ internal sealed class DesktopImporter(Window owner) : IImporter
     {
         if (stamp is { } check && (!OperatingSystem.IsWindows() || !WindowsSelection.Unchanged(check)))
             throw new InvalidOperationException("剪贴板来源变化，请手动粘贴。");
+        // 微信多选需要同时读取正文及有序图片。普通粘贴仍由 Avalonia 处理，避免改写其他应用的文本。
+        if (OperatingSystem.IsWindows())
+        {
+            var batch = await Task.Run(() => PasteWeChat(stamp));
+            if (batch != null) return batch;
+        }
         var clipboard = owner.Clipboard ?? throw new InvalidOperationException("系统剪贴板不可用。");
         var text = await clipboard.TryGetTextAsync();
         // 剪贴板中图片与文本可能是同一内容的两种格式，均显示在预览中供用户取舍。
@@ -37,6 +45,33 @@ internal sealed class DesktopImporter(Window owner) : IImporter
         if (bitmap == null && string.IsNullOrWhiteSpace(text))
             throw new InvalidDataException("没有可用的文字或图片，请复制所选消息或导入文件。");
         return new(text ?? "", bitmap == null ? [] : [Encode(bitmap)]);
+    }
+
+    /// <summary>手动粘贴和辅助功能复制均复用微信图文解析，仅在复制来源与序号一致时接收附件。</summary>
+    /// <param name="expected">原生复制序号，手动粘贴使用当前序号。</param>
+    /// <returns>微信图文预览。其他来源或普通文本交给系统粘贴。</returns>
+    /// <exception cref="InvalidOperationException">读取过程中剪贴板遭到替换。</exception>
+    [SupportedOSPlatform("windows")]
+    private static ImportBatch? PasteWeChat(uint? expected)
+    {
+        uint stamp = expected ?? ClipboardReader.Sequence();
+        int owner = ClipboardReader.OwnerProcessId();
+        if (owner <= 0 || stamp == 0) return null;
+        try
+        {
+            using var process = Process.GetProcessById(owner);
+            if (process.ProcessName.ToLowerInvariant() is not ("wechat" or "weixin")) return null;
+        }
+        catch (ArgumentException) { return null; }
+        if (stamp != ClipboardReader.Sequence() || owner != ClipboardReader.OwnerProcessId())
+            throw new InvalidOperationException("剪贴板来源变化，请重新复制。");
+        var text = ClipboardReader.ReadText(stamp, owner) ?? "";
+        if (!WeChatCopyReader.Read(text).Any(message => WeChatCopyReader.IsPicture(message.Text)
+            || WeChatCopyReader.IsVideo(message.Text))) return null;
+        var images = ClipboardReader.ReadImages(stamp, owner, text);
+        if (stamp != ClipboardReader.Sequence() || owner != ClipboardReader.OwnerProcessId())
+            throw new InvalidOperationException("复制内容已变化，已放弃读取。");
+        return WeChatAttachments.Build(text, images, []);
     }
 
     /// <inheritdoc/>

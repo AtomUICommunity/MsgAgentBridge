@@ -9,6 +9,38 @@ namespace MsgAgentBridge.Tests.Capture;
 /// <summary>用内存中的模拟窗口验证可见勾选行，不访问桌面或剪贴板。</summary>
 public sealed class SelectedRowsTests
 {
+    /// <summary>模拟 150% 缩放的微信群聊，成员栏展开后勾选列偏移，圆形对勾下方的表情仍可独立提取。</summary>
+    [Fact]
+    public void WeChatGroupStickerWithRoundCheckAndMemberPanel()
+    {
+        const int width = 1350, height = 800, x = 300, y = 165;
+        var window = new ChatWindow(1, -1700, 50, width, height, 1.5, false);
+        var bar = new Toolbar(window.Left + 342, window.Top + 680, 1) { Pitch = 108 };
+        var pixels = Enumerable.Repeat(0xe6e6e6, width * height).ToArray();
+        for (int v = -12; v < 12; v++)
+        for (int u = -12; u < 12; u++)
+            if (u * u + v * v <= 144) pixels[(y + v) * width + x + u] = 0x00c375;
+        for (int u = -6; u <= 6; u++)
+        for (int v = 0; v < 2; v++)
+            pixels[(y + 3 - Math.Abs(u + 1) + v) * width + x + u] = 0xffffff;
+        // 昵称、勾选的绿色表情和下一行未勾选的红色图片。
+        for (int row = y - 19; row < y - 5; row++) Array.Fill(pixels, 0x999999, row * width + x + 128, 84);
+        for (int row = y + 7; row < y + 165; row++) Array.Fill(pixels, 0x00aa66, row * width + x + 128, 150);
+        for (int row = y + 202; row < y + 330; row++) Array.Fill(pixels, 0xff0000, row * width + x + 128, 150);
+        var selection = SelectedRows.Extract(window, bar, area =>
+        {
+            var buffer = new int[area.Width * area.Height];
+            for (int i = 0; i < area.Height; i++)
+                Array.Copy(pixels, (area.Y + i) * width + area.X, buffer, i * area.Width, area.Width);
+            return buffer;
+        }, 65);
+        var sticker = Assert.Single(selection);
+        Assert.False(sticker.IsText);
+        using var bitmap = SKBitmap.Decode(sticker.Png);
+        Assert.Contains(new SKColor(0, 0xaa, 0x66), bitmap.Pixels);
+        Assert.DoesNotContain(SKColors.Red, bitmap.Pixels);
+    }
+
     [Theory]
     [InlineData(true, 0)]
     [InlineData(false, 0)]

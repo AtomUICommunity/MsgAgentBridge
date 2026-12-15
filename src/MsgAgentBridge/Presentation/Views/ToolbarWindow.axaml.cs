@@ -158,13 +158,14 @@ public partial class ToolbarWindow : Window
 #if WINDOWS
                 if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
                 {
-                    var revision = selection?.Revision;
-                    var last = selection?.Last ?? default;
+                    var observed = selection;
+                    var revision = observed?.Revision;
+                    var last = observed?.Last ?? default;
                     (stamp, batch) = await Task.Run(() => WindowsBatch.CaptureAsync(expected, last,
                         count => Dispatcher.UIThread.Post(() =>
                         {
                             if (capture == pending) vm.CaptureCaption = $"取消 {count}";
-                        }), pending.Token)).WaitAsync(pending.Token);
+                        }), pending.Token, () => observed?.Revision == revision)).WaitAsync(pending.Token);
                     if (stamp == 0 && selection?.Revision != revision)
                     {
                         CaptureTrace.Step("overlay", "miss", "selection-changed");

@@ -76,7 +76,7 @@ internal static class MultiSelectCopy
             return null;
         }
         // 只采信本次请求得到的新剪贴板，读取后还要复核来源与序号。
-        var payload = ClipboardReader.Read(WeWorkMessageReader.FormatName);
+        var payload = ClipboardReader.Read(WeWorkMessageReader.FormatName, stamp, (int)pid);
         if (payload == null || stamp != ClipboardReader.Sequence() || ClipboardReader.OwnerProcessId() != (int)pid || GetForegroundWindow() != client.Handle)
         {
             // 只记格式个数，不记格式名以外的东西：新客户端要支持时靠这个数字判断有没有私有格式。
@@ -135,7 +135,7 @@ internal static class MultiSelectCopy
         token.ThrowIfCancellationRequested();
         var copied = ClipboardCopyButton.Press(client, anchor, token);
         if (copied == null) return null;
-        var batch = WeChatAttachments.Build(copied.Value.Text, copied.Value.Image, visible);
+        var batch = WeChatAttachments.Build(copied.Value.Text, copied.Value.Images, visible);
         if (batch != null)
             CaptureTrace.Step("clipboard", "hit", $"rows={batch.SelectedCount} images={batch.Images.Count} missing={batch.MissingImages}");
         return batch;

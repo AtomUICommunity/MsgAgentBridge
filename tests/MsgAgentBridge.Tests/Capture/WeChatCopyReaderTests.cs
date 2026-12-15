@@ -67,6 +67,18 @@ public sealed class WeChatCopyReaderTests
         Assert.Equal("[图片]", Assert.Single(messages).Text);
     }
 
+    /// <summary>连续图片共享消息头时保留全部图片位置，允许缓存文件名有空格，文字中的占位符仍是正文。</summary>
+    [Fact]
+    public void PreservesConsecutiveImagesUnderOneHeader()
+    {
+        const string rows = "[图片] 微信图片 01.dat\n\n[图片] 微信图片_02.dat";
+        var messages = WeChatCopyReader.Read($"甲\n2026年12月14日 17:58\n{rows}\n\n乙\n2026年12月14日 18:00\n[图片]");
+        Assert.Equal(new[] { "甲", "甲", "乙" }, messages.Select(m => m.Sender));
+        Assert.All(messages, m => Assert.Equal("[图片]", m.Text));
+        Assert.Equal(2, WeChatCopyReader.Read(rows).Count);
+        Assert.Equal("示例\n[图片]", Assert.Single(WeChatCopyReader.Read("示例\n[图片]")).Text);
+    }
+
     /// <summary>非图片的占位符（视频、语音、文件）保留原样，它们本身带信息。</summary>
     [Fact]
     public void KeepsOtherPlaceholders()

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using System.Reflection;
 
 namespace MsgAgentBridge.Presentation.Views;
 
@@ -16,7 +17,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        VersionLabel.Text = $"v{Program.Version}";
+        // 预览版保留发布后缀，便于区分使用相同三段版本号的多次修复。
+        var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
+        VersionLabel.Text = $"v{version ?? Program.Version}";
         if (OperatingSystem.IsWindows())
         {
             // 系统关机和托盘退出需正常释放资源，只拦截用户对主窗口的关闭。

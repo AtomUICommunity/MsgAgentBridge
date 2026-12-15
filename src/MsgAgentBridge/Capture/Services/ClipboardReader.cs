@@ -92,16 +92,20 @@ internal static class ClipboardReader
     }
 
     /// <summary>按格式名读取剪贴板里的原始字节。</summary>
-    /// <param name="name">注册格式名，大小写不敏感。</param>
+    /// <param name="name">注册格式名，大小写不敏感。空值仅指定系统文件列表 CF_HDROP。</param>
+    /// <param name="stamp">用户本次复制对应的剪贴板序号。</param>
+    /// <param name="owner">应当持有本次数据的客户端进程。</param>
     /// <returns>该格式的完整内容；格式不存在或读取失败时为空。</returns>
-    internal static byte[]? Read(string name)
+    internal static byte[]? Read(string? name, uint stamp, int owner)
     {
         if (!TryOpen()) return null;
         try
         {
+            // 避免等待锁期间剪贴板被其他应用替换，核对通过后才请求该格式的数据。
+            if (stamp == 0 || owner == 0 || stamp != Sequence() || owner != OwnerProcessId()) return null;
             for (uint format = EnumClipboardFormats(0); format != 0; format = EnumClipboardFormats(format))
             {
-                if (!Name(format).Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (name == null ? format != 15 : !Name(format).Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
                 return Copy(format);
             }
             return null;
@@ -115,12 +119,15 @@ internal static class ClipboardReader
     /// <summary>
     /// 读取剪贴板里的纯文本。微信「复制」按钮写的就是这个标准格式。
     /// </summary>
+    /// <param name="stamp">用户本次复制对应的剪贴板序号。</param>
+    /// <param name="owner">应当持有本次数据的客户端进程。</param>
     /// <returns>文本内容；格式不存在或长度异常时为空。</returns>
-    internal static string? ReadText()
+    internal static string? ReadText(uint stamp, int owner)
     {
         if (!TryOpen()) return null;
         try
         {
+            if (stamp != Sequence() || owner != OwnerProcessId()) return null;
             var handle = GetClipboardData(CF_UNICODETEXT);
             if (handle == 0) return null;
             var size = GlobalSize(handle);
@@ -147,27 +154,75 @@ internal static class ClipboardReader
         }
     }
 
-    /// <summary>只在同一次微信复制中读取 PNG 或标准位图，不访问剪贴板里的路径和链接。</summary>
+    /// <summary>读取与消息来自同一次微信复制的图像。多图缺少明确顺序时不使用单张位图替代。</summary>
+    /// <param name="stamp">本次新写入的剪贴板序号。</param>
+    /// <param name="owner">已核对的客户端进程。</param>
+    /// <param name="text">该次复制的纯文本，用于核对独立图片消息数量。</param>
+    /// <returns>与正文位置对应的 PNG 列表，未解析的位置为空。</returns>
+    internal static IReadOnlyList<byte[]?> ReadImages(uint stamp, int owner, string text)
+    {
+        var messages = WeChatCopyReader.Read(text);
+        int slots = messages.Count(message => WeChatCopyReader.IsPicture(message.Text));
+        if (slots == 0 && !string.IsNullOrWhiteSpace(text)) return [];
+        if (stamp == 0 || owner == 0 || stamp != Sequence() || owner != OwnerProcessId()) return [];
+        // 微信多选 JSON 逐条给出文件归属，不能用最后一张系统位图替代整个集合。
+        if (slots > 0 && Read(WeChatFileImages.Format, stamp, owner) is { } payload)
+        {
+            try
+            {
+                if (Read(null, stamp, owner) is { } drop)
+                {
+                    try
+                    {
+                        if (stamp != Sequence() || owner != OwnerProcessId()) return [];
+                        var images = WeChatFileImages.Read(payload, drop, messages);
+                        if (images.Any(image => image != null)) return images;
+                    }
+                    finally { Array.Clear(drop); }
+                }
+            }
+            finally { Array.Clear(payload); }
+        }
+        bool video = messages.Any(message => WeChatCopyReader.IsVideo(message.Text));
+        if (!video && slots <= 1 && ReadImage(stamp, owner) is { } image) return [image];
+        if (slots == 0 || stamp != Sequence() || owner != OwnerProcessId()) return [];
+        if (Read("HTML Format", stamp, owner) is not { } html) return [];
+        try
+        {
+            if (stamp != Sequence() || owner != OwnerProcessId()) return [];
+            return WeChatHtmlImages.Read(html, slots);
+        }
+        finally { Array.Clear(html); }
+    }
+
+    /// <summary>只在同一次微信复制中读取标准位图或独立图像，不访问剪贴板里的路径和链接。</summary>
     /// <param name="stamp">本次新写入的剪贴板序号。</param>
     /// <param name="owner">已核对的客户端进程。</param>
     /// <returns>经过解码校验的 PNG；没有图像或图像无效时为空。</returns>
-    internal static byte[]? ReadImage(uint stamp, int owner)
+    private static byte[]? ReadImage(uint stamp, int owner)
     {
         if (stamp == 0 || owner == 0 || !TryOpen()) return null;
         try
         {
             if (stamp != Sequence() || owner != OwnerProcessId()) return null;
             // 只读显式枚举出的格式。部分客户端同时提供多个表示，优先无损 PNG。
-            uint png = 0;
+            uint png = 0, encoded = 0;
             var formats = new HashSet<uint>();
             for (uint id = EnumClipboardFormats(0); id != 0 && formats.Add(id); id = EnumClipboardFormats(id))
-                if (id >= 0xc000 && Name(id).ToLowerInvariant() is "png" or "image/png") png = id;
-            foreach (uint id in new uint[] { png, 17, 8 })
+            {
+                if (id < 0xc000) continue;
+                var name = Name(id).ToLowerInvariant();
+                if (name is "png" or "image/png") png = id;
+                if (name is "jfif" or "jpeg" or "image/jpeg" or "image/webp" or "image/gif") encoded = id;
+            }
+            foreach (uint id in new uint[] { png, encoded, 17, 8 })
             {
                 if (id == 0 || !formats.Contains(id) || Copy(id) is not { } data) continue;
                 try
                 {
-                    if (ClipboardImage.Decode(data, id != png) is { } image) return image;
+                    var image = id == encoded ? ClipboardImage.DecodeEncoded(data, data.Length)
+                        : ClipboardImage.Decode(data, id != png);
+                    if (image != null) return image;
                 }
                 finally { Array.Clear(data); }
             }

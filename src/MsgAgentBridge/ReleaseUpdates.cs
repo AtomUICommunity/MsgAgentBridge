@@ -6,7 +6,7 @@ namespace MsgAgentBridge;
 /// <summary>仅下载当前安装渠道的正式更新，应用更新由下次启动时的 Velopack 负责。</summary>
 internal sealed class ReleaseUpdates(UpdateManager manager)
 {
-    private const string Repository = "https://github.com/NaChoFan/MsgAgentBridge";
+    private const string Repository = "https://github.com/AtomUICommunity/MsgAgentBridge";
 
     internal static GithubSource Source(string? token, IFileDownloader? downloader = null) =>
         new(Repository, token, prerelease: false, downloader);

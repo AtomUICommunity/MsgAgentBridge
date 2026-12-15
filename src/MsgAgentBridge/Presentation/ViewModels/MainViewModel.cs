@@ -234,9 +234,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         var text = $"批量复制导入了 {batch.SelectedCount} 条，附图 {batch.Images.Count} 张。";
         if (batch.PreviewImages > 0) text += $"其中 {batch.PreviewImages} 张是预览图。";
-        return text + (batch.MissingImages > 0
-            ? $"缺 {batch.MissingImages} 张，请粘贴或导入原图。"
-            : "请核对勾选数量和顺序。");
+        int photos = batch.MissingImages - batch.MissingStickers;
+        if (photos > 0) text += $"缺 {photos} 张图片。";
+        if (batch.MissingStickers > 0) text += $"{batch.MissingStickers} 个表情仅保留标记。";
+        if (batch.OmittedVideos > 0) text += $"{batch.OmittedVideos} 个视频仅保留标记。";
+        return batch.MissingImages > 0 || batch.OmittedVideos > 0 ? text : text + "请核对勾选数量和顺序。";
     }
 
     /// <summary>删除当前图片，使其不再包含在发送内容中。</summary>

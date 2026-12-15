@@ -31,7 +31,19 @@ internal static class WeChatCopyReader
         RegexOptions.CultureInvariant);
 
     /// <summary>图片消息在剪贴板里是 <c>[图片] 微信图片_xxx.dat</c>，那串文件名是加密的图片缓存，留着无意义。</summary>
-    private static readonly Regex ImageOnly = new(@"^\[图片\](?:\s+\S+\.dat)?$", RegexOptions.CultureInvariant);
+    private static readonly Regex ImageOnly = new(@"^\[图片\](?:[ \t]+[^\r\n/\\]+\.dat)?$",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    /// <summary>将独立的图片和动画表情都纳入附件顺序，普通文字里的表情符号保持原文。</summary>
+    /// <param name="body">已解析的单条正文。</param>
+    /// <returns>该条消息需要保留一个图片位置时为真。</returns>
+    internal static bool IsPicture(string body) => body is "[图片]" or "[动画表情]";
+
+    /// <summary>判断微信单独导出的视频消息，避免把视频封面填入图片或表情位置。</summary>
+    /// <param name="body">已解析的单条正文。</param>
+    /// <returns>纯视频标记或附有视频文件名的消息为真。</returns>
+    internal static bool IsVideo(string body) => body == "[视频]" || body.StartsWith("[视频] ", StringComparison.Ordinal)
+        && !body.Contains('\n') && body.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>把剪贴板纯文本还原成消息列表。</summary>
     /// <param name="text">「复制」按钮写入的原文。</param>
@@ -49,26 +61,26 @@ internal static class WeChatCopyReader
         // 第一个消息头之前可能还有内容（系统提示、打招呼语），单独留一条，不静默丢。
         // 注意减去发送者那一行：heads[0]-1 已经是第一条消息的发送者。
         var leading = Join(lines, 0, heads[0] - 2);
-        if (leading.Length > 0) messages.Add(new(string.Empty, null, leading));
+        if (leading.Length > 0) Append(messages, "", null, leading);
         for (var k = 0; k < heads.Count; k++)
         {
             var head = heads[k];
             var end = k + 1 < heads.Count ? heads[k + 1] - 2 : lines.Length - 1;
-            messages.Add(new(
-                lines[head - 1].Trim(),
-                Time(lines[head].Trim()),
-                Normalize(Join(lines, head + 1, end))));
+            Append(messages, lines[head - 1].Trim(), Time(lines[head].Trim()), Join(lines, head + 1, end));
         }
         return messages;
     }
 
-    /// <summary>一条消息头都没有时，整段当成单条正文，避免因为格式变化而整批丢弃。</summary>
+    /// <summary>没有消息头时保留整段正文，仅将明确的连续图片行分开。</summary>
     /// <param name="lines">剪贴板文本按行拆开的结果。</param>
-    /// <returns>最多一条消息。</returns>
+    /// <returns>纯图片序列或单条完整正文。</returns>
     private static IReadOnlyList<ClipboardMessage> Fallback(string[] lines)
     {
         var body = Join(lines, 0, lines.Length - 1);
-        return body.Length == 0 ? [] : [new(string.Empty, null, Normalize(body))];
+        if (body.Length == 0) return [];
+        var messages = new List<ClipboardMessage>();
+        Append(messages, "", null, body);
+        return messages;
     }
 
     /// <summary>取指定行区间，去掉首尾的空行；中间的空行属于正文，保留。</summary>
@@ -88,10 +100,25 @@ internal static class WeChatCopyReader
         return string.Join('\n', body);
     }
 
-    /// <summary>去掉图片消息里那串加密缓存文件名。</summary>
-    /// <param name="body">一条消息的正文。</param>
-    /// <returns>可读的正文。</returns>
-    private static string Normalize(string body) => ImageOnly.IsMatch(body) ? "[图片]" : body;
+    /// <summary>同一消息头下的连续图片行分别保留位置，避免只把最后一条独立的图片识别为附件。</summary>
+    /// <param name="messages">按复制顺序追加的结果。</param>
+    /// <param name="sender">此段发送人，无消息头时为空字符串。</param>
+    /// <param name="time">此段消息时间，无法解析时为空。</param>
+    /// <param name="body">保留了段内换行的消息正文。</param>
+    private static void Append(List<ClipboardMessage> messages, string sender, DateTimeOffset? time, string body)
+    {
+        if (body.Contains("[图片]", StringComparison.Ordinal))
+        {
+            var rows = body.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            // 普通文字提到“[图片]”时不拆分，引用、说明和聊天原文仍保持完整。
+            if (rows.Length > 0 && rows.All(row => ImageOnly.IsMatch(row)))
+            {
+                foreach (var _ in rows) messages.Add(new(sender, time, "[图片]"));
+                return;
+            }
+        }
+        messages.Add(new(sender, time, body));
+    }
 
     /// <summary>解析日期行。微信写的是本机本地时间，不带时区。</summary>
     /// <param name="line">已确认匹配格式的日期行。</param>

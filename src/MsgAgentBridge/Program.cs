@@ -3,6 +3,7 @@ using AtomUI.DesignLanguages.AntDesign;
 using AtomUI.Desktop.Controls;
 using AtomUI.Desktop.Controls.Themes.AntDesign;
 using Avalonia;
+using MsgAgentBridge.Startup;
 using Velopack;
 
 namespace MsgAgentBridge;
@@ -19,14 +20,22 @@ internal static class Program
         VelopackApp.Build().SetAutoApplyOnStartup(true)
             .OnBeforeUninstallFastCallback(_ => WindowsStartup.OnUninstall())
             .Run();
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        // 在创建托盘、悬浮窗和 Agent 连接前拦截重复启动，不影响安装器的生命周期回调。
+        using var instance = SingleInstance.Start(args.Contains(WindowsStartup.TrayArgument));
+        if (instance == null) return;
+        ConfigureApp(() => new App { Instance = instance }).StartWithClassicDesktopLifetime(args);
     }
 
     internal static string Version => typeof(Program).Assembly.GetName().Version!.ToString(3);
 
     /// <summary>供运行时与设计器加载相同控件和主题资源。</summary>
     /// <returns>尚未创建窗口的应用配置。</returns>
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
+    public static AppBuilder BuildAvaloniaApp() => ConfigureApp(() => new App());
+
+    /// <summary>运行时注入单实例服务，设计器仅加载相同的资源与主题。</summary>
+    /// <param name="create">构造当前应用的工厂。</param>
+    /// <returns>已配置桌面平台和主题的应用构建器。</returns>
+    private static AppBuilder ConfigureApp(Func<App> create) => AppBuilder.Configure(create)
         .UsePlatformDetect()
         .UseAtomUI(builder => builder.UseDesktopControls().UseAntDesign(language => language.AddDesktopControls()));
 }

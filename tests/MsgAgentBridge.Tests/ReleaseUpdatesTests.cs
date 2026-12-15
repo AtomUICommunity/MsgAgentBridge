@@ -59,8 +59,8 @@ public sealed class ReleaseUpdatesTests : IDisposable
         bool corrupt = false, bool authenticated = false)
         : IFileDownloader
     {
-        private const string BaseUrl = "https://github.com/NaChoFan/MsgAgentBridge/releases/download/";
-        private const string Api = "https://api.github.com/repos/NaChoFan/MsgAgentBridge/releases";
+        private const string BaseUrl = "https://github.com/AtomUICommunity/MsgAgentBridge/releases/download/";
+        private const string Api = "https://api.github.com/repos/AtomUICommunity/MsgAgentBridge/releases";
         private readonly string feed = $"releases.{channel}.json";
         private readonly string package = $"MsgAgentBridge-{version}-{channel}-full.nupkg";
         private readonly byte[] bytes = "mock package"u8.ToArray();

@@ -22,9 +22,11 @@ internal static class WindowsBatch
     /// <param name="last">同一窗口的最后一个选区事件标识。</param>
     /// <param name="progress">仅回报已确认的行数。</param>
     /// <param name="token">用户在悬浮按钮上取消或超时后停止。</param>
+    /// <param name="unchanged">选中项事件版本是否仍与本次点击一致。</param>
     /// <returns>原生复制成功时返回系统序号，否则返回本机提取的草稿或空结果。</returns>
     internal static async Task<(uint Stamp, ImportBatch? Batch)> CaptureAsync(Toolbar expected,
-        (nint Handle, int Object, int Child) last, Action<int> progress, CancellationToken token)
+        (nint Handle, int Object, int Child) last, Action<int> progress, CancellationToken token,
+        Func<bool> unchanged)
     {
         if (expected.Handle == 0) return default;
         CaptureTrace.Step("batch", "start");
@@ -41,6 +43,8 @@ internal static class WindowsBatch
             CaptureTrace.Step("batch", "miss", verified == null ? "no-toolbar" : "toolbar-moved");
             return default;
         }
+        token.ThrowIfCancellationRequested();
+        if (!unchanged()) return default;
         // 先复核多选工具栏，再请求该客户端导出选区。
         try
         {

@@ -37,7 +37,17 @@ internal static class ClipboardImage
             data = file;
         }
         else if (!data.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })) return null;
-        using var codec = SKCodec.Create(new MemoryStream(data, writable: false));
+        return DecodeEncoded(data, data.Length);
+    }
+
+    /// <summary>将内嵌或标准位图转为 PNG，只解码实际写入的字节并限制像素数。</summary>
+    /// <param name="data">当前图片缓冲区。</param>
+    /// <param name="length">有效字节数，不能包含后续附件。</param>
+    /// <returns>校验且重新编码的图片，过大或无效时返回空。</returns>
+    internal static byte[]? DecodeEncoded(byte[] data, int length)
+    {
+        if (length is < 8 or > 32 * 1024 * 1024 || length > data.Length) return null;
+        using var codec = SKCodec.Create(new MemoryStream(data, 0, length, writable: false));
         if (codec == null || (long)codec.Info.Width * codec.Info.Height is <= 0 or > 24_000_000) return null;
         using var bitmap = SKBitmap.Decode(codec);
         using var encoded = bitmap?.Encode(SKEncodedImageFormat.Png, 100);

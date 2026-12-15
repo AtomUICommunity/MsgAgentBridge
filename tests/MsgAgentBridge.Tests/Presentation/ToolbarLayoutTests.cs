@@ -3,6 +3,8 @@ using Avalonia;
 using Avalonia.Controls;
 using MsgAgentBridge.Presentation.ViewModels;
 using MsgAgentBridge.Presentation.Views;
+using MsgAgentBridge.Capture.Services;
+using SkiaSharp;
 using Xunit;
 
 namespace MsgAgentBridge.Tests.Presentation;
@@ -22,7 +24,7 @@ public sealed class ToolbarLayoutTests
                 Program.BuildAvaloniaApp().SetupWithoutStarting();
                 var desktop = new SimulatedDesktop();
                 using var vm = new MainViewModel([desktop], desktop) { Floating = false };
-                var owner = new MainWindow();
+                var owner = new MainWindow { DataContext = vm };
                 var window = new ToolbarWindow();
                 window.Attach(owner, vm);
                 try
@@ -45,6 +47,7 @@ public sealed class ToolbarLayoutTests
                     vm.CaptureCaption = "取消 12";
                     Assert.Equal("取消 12", label.Text);
                     Assert.NotSame(forward, icon.Data);
+                    VerifyMultiplePictures(vm);
                 }
                 finally { window.Close(); owner.Close(); }
                 completion.SetResult();
@@ -54,6 +57,26 @@ public sealed class ToolbarLayoutTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    /// <summary>在同一个 Avalonia 测试线程核对图文导入后保留了首尾两张不同的图片。</summary>
+    /// <param name="vm">只连接模拟桌面的预览模型。</param>
+    private static void VerifyMultiplePictures(MainViewModel vm)
+    {
+        using var bitmap = new SKBitmap(4, 3);
+        bitmap.Erase(SKColors.Red);
+        using var first = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        bitmap.Erase(SKColors.Blue);
+        using var last = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        var batch = WeChatAttachments.Build(
+            "甲\n2026年1月1日 12:01\n[图片]\n\n乙\n2026年1月1日 12:02\n文字\n\n甲\n2026年1月1日 12:03\n[图片]",
+            [first.ToArray(), last.ToArray()], []);
+        Assert.NotNull(batch);
+        vm.FromToolbarAsync(0, batch).GetAwaiter().GetResult();
+        Assert.Equal(2, vm.Pictures.Count);
+        Assert.Equal(first.ToArray(), vm.Pictures[0].Bytes);
+        Assert.Equal(last.ToArray(), vm.Pictures[1].Bytes);
+        Assert.Contains("附图 2 张", vm.Status);
     }
 }
 #endif

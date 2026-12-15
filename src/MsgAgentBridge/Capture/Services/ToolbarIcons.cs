@@ -2,7 +2,7 @@ using MsgAgentBridge.Capture.Models;
 
 namespace MsgAgentBridge.Capture.Services;
 
-/// <summary>自绘工具栏的局部几何检测。只核对三个图标的轮廓与留白，不做文字识别。</summary>
+/// <summary>自绘工具栏的局部几何检测。核对三个图标的轮廓、留白和下方标签布局，不做文字识别。</summary>
 internal static class ToolbarIcons
 {
     /// <summary>先按图标参考尺寸匹配，避免副屏窗口 DPI 把实际 102 像素的间距误判为 98。每档仍需通过三个图标校验。</summary>
@@ -86,6 +86,8 @@ internal static class ToolbarIcons
                         if (middle < step + 20 * ratio || middle + step + 20 * ratio >= width ||
                             y < 32 * ratio || y + 6 * ratio >= height) continue;
                         if (!HasShape(pixels, width, middle, y, step, ratio, color, work)) continue;
+                        // 单行拼音候选字也能同时命中三个轮廓。只有下方另有一排对齐的标签才接受。
+                        if (!HasLabelRow(pixels, width, middle, y, step, color, work)) continue;
                         int edge = middle - step - (int)Math.Round(step * (work ? 0.75 : 0.5));
                         return new Toolbar(edge, y + (int)Math.Round((work ? 5 : 9) * ratio), VisualOnly: true)
                         { Pitch = step, DarkBackground = color > 0 };
@@ -94,6 +96,40 @@ internal static class ToolbarIcons
             }
         }
         return null;
+    }
+
+    /// <summary>在图标下方核实三个按钮各自都有多行像素构成的标签，排除单行候选词及面板边框。</summary>
+    /// <param name="pixels">当前工具栏条带，不读取条带外的像素。</param>
+    /// <param name="width">条带宽度，单位为物理像素。</param>
+    /// <param name="x">合并转发图标下划线的中心横坐标。</param>
+    /// <param name="y">下划线所在行。</param>
+    /// <param name="step">实测按钮间距，用于适应客户端独立缩放及不同屏幕 DPI。</param>
+    /// <param name="ink">图标前景色分类，标签沿用相同的明暗方向。</param>
+    /// <param name="work">企业微信的标签更靠近图标。</param>
+    /// <returns>三组标签有足够多的共同笔画行时为真，条带被截断且证据不足时为假。</returns>
+    private static bool HasLabelRow(ReadOnlySpan<int> pixels, int width, int x, int y, int step, int ink, bool work)
+    {
+        int top = y + (int)Math.Round(step * (work ? 0.12 : 0.17));
+        int bottom = Math.Min(pixels.Length / width, y + (int)Math.Round(step * (work ? 0.34 : 0.42)));
+        int half = step / 5;
+        if (x - step - half < 0 || x + step + half >= width) return false;
+
+        int required = Math.Max(3, step / 20);
+        for (int row = top; row < bottom; row++)
+        {
+            // 每个标签只看中间部分，保留两字短标签和不同字体的容差。连续实线不计入笔画行。
+            int labels = 0;
+            for (int center = x - step; center <= x + step; center += step)
+            {
+                int count = 0;
+                foreach (int pixel in pixels.Slice(row * width + center - half, 2 * half + 1))
+                    if (Tone(pixel) == ink) count++;
+                if (count < 2 || count > half * 3 / 2) break;
+                labels++;
+            }
+            if (labels == 3 && --required == 0) return true;
+        }
+        return false;
     }
 
     /// <summary>排除彩色背景，以亮度区分深色、浅色和不确定像素，深浅主题可反向匹配。</summary>
