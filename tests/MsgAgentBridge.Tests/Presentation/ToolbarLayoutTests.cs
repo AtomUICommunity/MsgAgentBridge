@@ -47,7 +47,7 @@ public sealed class ToolbarLayoutTests
                     vm.CaptureCaption = "取消 12";
                     Assert.Equal("取消 12", label.Text);
                     Assert.NotSame(forward, icon.Data);
-                    VerifyMultiplePictures(vm);
+                    VerifyMultiplePictures(vm, owner);
                 }
                 finally { window.Close(); owner.Close(); }
                 completion.SetResult();
@@ -61,7 +61,8 @@ public sealed class ToolbarLayoutTests
 
     /// <summary>在同一个 Avalonia 测试线程核对图文导入后保留了首尾两张不同的图片。</summary>
     /// <param name="vm">只连接模拟桌面的预览模型。</param>
-    private static void VerifyMultiplePictures(MainViewModel vm)
+    /// <param name="owner">主窗口，验证确认面板与实际命令的绑定。</param>
+    private static void VerifyMultiplePictures(MainViewModel vm, MainWindow owner)
     {
         using var bitmap = new SKBitmap(4, 3);
         bitmap.Erase(SKColors.Red);
@@ -69,7 +70,7 @@ public sealed class ToolbarLayoutTests
         bitmap.Erase(SKColors.Blue);
         using var last = bitmap.Encode(SKEncodedImageFormat.Png, 100);
         var batch = WeChatAttachments.Build(
-            "甲\n2026年1月1日 12:01\n[图片]\n\n乙\n2026年1月1日 12:02\n文字\n\n甲\n2026年1月1日 12:03\n[图片]",
+            "甲\n2026年1月1日 12:01\n[图片]\n\n乙\n2026年1月1日 12:02\n手写[图片 1]\n\n甲\n2026年1月1日 12:03\n[图片]",
             [first.ToArray(), last.ToArray()], []);
         Assert.NotNull(batch);
         vm.FromToolbarAsync(0, batch).GetAwaiter().GetResult();
@@ -77,6 +78,31 @@ public sealed class ToolbarLayoutTests
         Assert.Equal(first.ToArray(), vm.Pictures[0].Bytes);
         Assert.Equal(last.ToArray(), vm.Pictures[1].Bytes);
         Assert.Contains("附图 2 张", vm.Status);
+
+        // 只剩图片时也要弹窗，追加后按旧附件的数量重新编号。
+        vm.Quote = "";
+        vm.FromToolbarAsync(0, batch).GetAwaiter().GetResult();
+        var prompt = owner.FindControl<Border>("ImportPrompt")!;
+        Assert.True(prompt.IsVisible);
+        Assert.Equal(2, vm.Pictures.Count);
+        var append = owner.FindControl<AtomUI.Desktop.Controls.Button>("AppendImportButton")!;
+        Assert.Same(vm.AppendImportCommand, append.Command);
+        append.Command!.Execute(null);
+        Assert.False(prompt.IsVisible);
+        Assert.Equal(4, vm.Pictures.Count);
+        Assert.Contains("甲：[图片 3]", vm.Quote);
+        Assert.Contains("甲：[图片 4]", vm.Quote);
+        Assert.Contains("乙：手写[图片 1]", vm.Quote);
+        Assert.Equal(first.ToArray(), vm.Pictures[2].Bytes);
+        var old = vm.Pictures[0];
+        vm.FromToolbarAsync(0, batch).GetAwaiter().GetResult();
+        owner.FindControl<Button>("CancelImportButton")!.Command!.Execute(null);
+        Assert.Same(old, vm.Pictures[0]);
+        vm.FromToolbarAsync(0, batch).GetAwaiter().GetResult();
+        owner.FindControl<AtomUI.Desktop.Controls.Button>("ReplaceImportButton")!.Command!.Execute(null);
+        Assert.Equal(2, vm.Pictures.Count);
+        Assert.NotSame(old, vm.Pictures[0]);
+        Assert.Equal(batch.Text, vm.Quote);
     }
 }
 #endif

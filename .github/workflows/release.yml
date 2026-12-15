@@ -10,13 +10,13 @@ permissions:
 
 jobs:
   package:
-    if: startsWith(github.ref, 'refs/tags/v')
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { rid: win-x64, runner: windows-latest }
           - { rid: linux-x64, runner: ubuntu-latest }
-          - { rid: osx-x64, runner: macos-15 }
+          - { rid: osx-x64, runner: macos-15-intel }
           - { rid: osx-arm64, runner: macos-15 }
     runs-on: ${{ matrix.runner }}
     steps:
@@ -30,18 +30,34 @@ jobs:
         with:
           python-version: '3.12'
       - if: runner.os == 'Windows'
-        run: dotnet test MsgAgentBridge.slnx -c Release
-      - shell: bash
-        run: python tools/package.py --rid ${{ matrix.rid }} --tag "$GITHUB_REF_NAME"
+        run: dotnet test MsgAgentBridge.slnx -c Release -m:1
+      - name: Verify Native AOT startup
+        shell: bash
+        run: |
+          dotnet publish src/MsgAgentBridge/MsgAgentBridge.csproj -c Release -r ${{ matrix.rid }} -p:PublishAot=true -p:BridgeSmokeTest=true --artifacts-path artifacts/verify -o artifacts/smoke
+          case "$RUNNER_OS" in
+            Windows) artifacts/smoke/MsgAgentBridge.exe ;;
+            Linux) xvfb-run -a artifacts/smoke/MsgAgentBridge ;;
+            macOS) artifacts/smoke/MsgAgentBridge ;;
+          esac
+      - name: Pack Native AOT release
+        shell: bash
+        run: |
+          args=(--rid "${{ matrix.rid }}")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            args+=(--tag "$GITHUB_REF_NAME")
+          fi
+          python tools/package.py "${args[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.rid }}
-          path: artifacts/releases/*/${{ matrix.rid }}/
+          path: artifacts/aot-releases/*/${{ matrix.rid }}/
           compression-level: 0
           if-no-files-found: error
           retention-days: 2
 
   publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: package
     runs-on: ubuntu-latest
     permissions:

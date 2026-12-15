@@ -112,6 +112,7 @@ internal static class WindowsBatch
     /// <returns>可供用户逐项检查和编辑的批次。</returns>
     internal static async Task<ImportBatch> RecognizeAsync(IReadOnlyList<SelectedBubble> bubbles, CancellationToken token = default)
     {
+        var imageRows = new List<int>();
         var images = new List<byte[]>();
         var lines = new List<string>();
         int fromOcr = 0, fromImage = 0;
@@ -138,6 +139,7 @@ internal static class WindowsBatch
 #endif
             if (string.IsNullOrWhiteSpace(text))
             {
+                imageRows.Add(lines.Count);
                 images.Add(bubble.Png);
                 lines.Add($"[所选消息图片 {images.Count}]");
                 fromImage++;
@@ -150,7 +152,7 @@ internal static class WindowsBatch
         }
         // 每条消息的最终来源都记下来：本机识别/图片。转发结果不准时先看这两个数。
         CaptureTrace.Step("recognize", "done", $"ocr={fromOcr} image={fromImage}");
-        return new(string.Join(Environment.NewLine, lines), images) { SelectedCount = bubbles.Count };
+        return ImportBatch.FromLines(lines, images, imageRows) with { SelectedCount = bubbles.Count };
     }
 
 #if WINDOWS

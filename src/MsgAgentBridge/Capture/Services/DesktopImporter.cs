@@ -33,7 +33,7 @@ internal sealed class DesktopImporter(Window owner) : IImporter
         // 微信多选需要同时读取正文及有序图片。普通粘贴仍由 Avalonia 处理，避免改写其他应用的文本。
         if (OperatingSystem.IsWindows())
         {
-            var batch = await Task.Run(() => PasteWeChat(stamp));
+            var batch = await PasteWeChatAsync(stamp);
             if (batch != null) return batch;
         }
         var clipboard = owner.Clipboard ?? throw new InvalidOperationException("系统剪贴板不可用。");
@@ -46,6 +46,11 @@ internal sealed class DesktopImporter(Window owner) : IImporter
             throw new InvalidDataException("没有可用的文字或图片，请复制所选消息或导入文件。");
         return new(text ?? "", bitmap == null ? [] : [Encode(bitmap)]);
     }
+
+    /// <summary>在后台执行 Windows 剪贴板查询，平台约束同时适用于工作线程中的回调。</summary>
+    /// <param name="stamp">主动复制后需要复核的剪贴板序号。</param>
+    [SupportedOSPlatform("windows")]
+    private static Task<ImportBatch?> PasteWeChatAsync(uint? stamp) => Task.Run(() => PasteWeChat(stamp));
 
     /// <summary>手动粘贴和辅助功能复制均复用微信图文解析，仅在复制来源与序号一致时接收附件。</summary>
     /// <param name="expected">原生复制序号，手动粘贴使用当前序号。</param>

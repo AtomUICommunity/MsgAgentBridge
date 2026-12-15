@@ -17,9 +17,10 @@ internal static class Program
     public static void Main(string[] args)
     {
         // 安装器回调及已下载的更新必须在初始化 UI 和本地 Agent 之前处理。
-        VelopackApp.Build().SetAutoApplyOnStartup(true)
-            .OnBeforeUninstallFastCallback(_ => WindowsStartup.OnUninstall())
-            .Run();
+        var updates = VelopackApp.Build().SetAutoApplyOnStartup(true);
+        if (OperatingSystem.IsWindows())
+            updates.OnBeforeUninstallFastCallback(_ => WindowsStartup.OnUninstall());
+        updates.Run();
         // 在创建托盘、悬浮窗和 Agent 连接前拦截重复启动，不影响安装器的生命周期回调。
         using var instance = SingleInstance.Start(args.Contains(WindowsStartup.TrayArgument));
         if (instance == null) return;

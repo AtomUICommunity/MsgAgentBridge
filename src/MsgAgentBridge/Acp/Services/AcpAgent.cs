@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using MsgAgentBridge.Acp.Transport;
 using MsgAgentBridge.Routing.Contracts;
 using MsgAgentBridge.Routing.Models;
@@ -48,12 +49,12 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
         if (!connection.CanList) yield break;
-        var args = new Dictionary<string, string>();
+        var args = new JsonObject();
         if (project != null) args["cwd"] = project.Root;
         var seen = new HashSet<string>();
         while (true)
         {
-            var result = await connection.RequestAsync("session/list", args, token);
+            var result = await connection.RequestAsync("session/list", args.DeepClone().AsObject(), token);
             foreach (var item in result.GetProperty("sessions").EnumerateArray())
             {
                 if (!item.TryGetProperty("cwd", out var cwd) || cwd.GetString() is not { } path ||
@@ -106,7 +107,7 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
         if (!connection.CanSendImages && draft.Images.Count != 0)
             throw new InvalidOperationException("当前客户端未声明图片能力，未发送任何内容。");
         var cwd = draft.Project.Root;
-        var mcpServers = Array.Empty<object>();
+        var mcpServers = new JsonArray();
         string sessionId;
         if (draft.Target.Id is { } selected)
         {
@@ -115,7 +116,7 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
             await foreach (var row in Sessions(connection, draft.Project, token))
                 if (row.GetProperty("sessionId").GetString() == selected) matches++;
             if (matches != 1) throw new InvalidOperationException("无法唯一核对该对话的目录归属，已停止发送。");
-            var loaded = await connection.RequestAsync("session/load", new { sessionId = selected, cwd, mcpServers }, token);
+            var loaded = await connection.RequestAsync("session/load", new JsonObject { ["sessionId"] = selected, ["cwd"] = cwd, ["mcpServers"] = mcpServers }, token);
             if (loaded.TryGetProperty("sessionId", out var resumed) && resumed.GetString() != selected ||
                 loaded.TryGetProperty("cwd", out var actual) && !draft.Project.Matches(actual.GetString() ?? ""))
                 throw new InvalidOperationException("客户端恢复了不同的会话或目录，已停止发送。");
@@ -123,17 +124,18 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
         }
         else
         {
-            var created = await connection.RequestAsync("session/new", new { cwd, mcpServers }, token);
+            var created = await connection.RequestAsync("session/new", new JsonObject { ["cwd"] = cwd, ["mcpServers"] = mcpServers }, token);
             sessionId = created.GetProperty("sessionId").GetString()!;
             if (string.IsNullOrWhiteSpace(sessionId) ||
                 created.TryGetProperty("cwd", out var actual) && !draft.Project.Matches(actual.GetString() ?? ""))
                 throw new InvalidOperationException("客户端未确认新对话或返回了不同目录。");
         }
-        var prompt = new List<object> { new { type = "text", text } };
-        prompt.AddRange(draft.Images.Select(image => new { type = "image", mimeType = "image/png", data = Convert.ToBase64String(image) }));
+        var prompt = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text });
+        foreach (var image in draft.Images)
+            prompt.Add((JsonNode)new JsonObject { ["type"] = "image", ["mimeType"] = "image/png", ["data"] = Convert.ToBase64String(image) });
         try
         {
-            var result = await connection.RequestAsync("session/prompt", new { sessionId, prompt }, token);
+            var result = await connection.RequestAsync("session/prompt", new JsonObject { ["sessionId"] = sessionId, ["prompt"] = prompt }, token);
             if (result.GetProperty("stopReason").GetString() != "end_turn") throw new IOException("轮次未正常结束。");
             return sessionId;
         }

@@ -1,21 +1,23 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Interop.UIAutomationClient;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.Accessibility;
+using static Windows.Win32.UI.Accessibility.UIA_CONTROLTYPE_ID;
 using MsgAgentBridge.Capture.Models;
 
 namespace MsgAgentBridge.Capture.Services;
 
 /// <summary>只查询前台微信或企业微信的多选按钮组合。没有同组复制按钮时不模拟按键，不读剪贴板。</summary>
 [SupportedOSPlatform("windows")]
-internal static class WindowsSelection
+internal static unsafe class WindowsSelection
 {
     /// <summary>获取客户区大小，不包含系统边框。</summary>
     /// <param name="handle">已确认属于目标进程的窗口。</param>
     /// <param name="rect">屏幕像素坐标。</param>
     /// <returns>是否获得有效坐标。</returns>
     [DllImport("user32.dll")]
-    private static extern bool GetClientRect(nint handle, out tagRECT rect);
+    private static extern bool GetClientRect(nint handle, out RECT rect);
 
     /// <summary>把客户区左上角转换为物理屏幕坐标，支持负坐标副屏。</summary>
     /// <param name="handle">已确认的窗口。</param>
@@ -66,20 +68,19 @@ internal static class WindowsSelection
     private static extern nint GetClipboardOwner();
 
     /// <summary>仅按按钮类型和确切的工具栏名称匹配，避免读取消息控件或枚举文本。</summary>
-    /// <param name="ui">当前工作线程创建的 UIA 客户端。</param>
+    /// <param name="session">当前工作线程创建的 UIA 客户端。</param>
     /// <param name="parent">搜索的窗口或已确认的按钮父容器。</param>
     /// <param name="scope">同组按钮必须是直接子级。</param>
     /// <param name="label">精确的无障碍名称。</param>
     /// <returns>可见且可用的按钮；不明确则为空。</returns>
-    private static IUIAutomationElement? Button(IUIAutomation ui, IUIAutomationElement parent, TreeScope scope, string label)
+    [SupportedOSPlatform("windows10.0.19041")]
+    private static IUIAutomationElement* Button(AutomationSession session, IUIAutomationElement* parent, TreeScope scope, string label)
     {
-        var condition = ui.CreateAndCondition(
-            ui.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, UIA_ControlTypeIds.UIA_ButtonControlTypeId),
-            ui.CreatePropertyCondition(UIA_PropertyIds.UIA_NamePropertyId, label));
-        var found = parent.FindAll(scope, condition);
-        if (found.Length != 1) return null;
-        var button = found.GetElement(0);
-        return button.CurrentIsOffscreen == 0 && button.CurrentIsEnabled != 0 ? button : null;
+        var condition = session.Own(session.Client->CreateAndCondition(session.Type(UIA_ButtonControlTypeId), session.Named(label)));
+        var found = session.Own(parent->FindAll(scope, condition));
+        if (found->Length != 1) return null;
+        var button = session.Own(found->GetElement(0));
+        return !button->CurrentIsOffscreen && button->CurrentIsEnabled ? button : null;
     }
 
     /// <summary>识别前台多选工具栏。主动复制时在同一次调用内重新定位并核对来源窗口。</summary>
@@ -87,6 +88,7 @@ internal static class WindowsSelection
     /// <param name="stamp">只有原生复制明确成功才返回非零的新剪贴板序号。</param>
     /// <param name="token">取消后禁止调用原生复制或继续等待剪贴板。</param>
     /// <returns>匹配的按钮坐标；不支持的客户端返回空。</returns>
+    [SupportedOSPlatform("windows10.0.19041")]
     internal static Toolbar? Locate(Toolbar? expected, out uint stamp, CancellationToken token = default)
     {
         stamp = 0;
@@ -98,28 +100,28 @@ internal static class WindowsSelection
         }
         var handle = client.Handle;
         GetWindowThreadProcessId(handle, out var pid);
-        IUIAutomation ui = new CUIAutomation();
-        var window = ui.ElementFromHandle(handle);
+        using var session = new AutomationSession();
+        var window = session.Own(session.Client->ElementFromHandle((HWND)handle));
         // 定位允许标题由 Text/Custom 子控件承载。只有同组标准按钮能进入复制路径。
-        var first = Button(ui, window, TreeScope.TreeScope_Descendants, "逐条转发");
-        var one = first ?? window.FindFirst(TreeScope.TreeScope_Descendants,
-            ui.CreatePropertyCondition(UIA_PropertyIds.UIA_NamePropertyId, "逐条转发"));
-        if (one == null || one.CurrentIsOffscreen != 0)
+        var first = Button(session, window, TreeScope.TreeScope_Descendants, "逐条转发");
+        var one = first != null ? first : session.Own(window->FindFirst(TreeScope.TreeScope_Descendants,
+            session.Named("逐条转发")), true);
+        if (one == null || one->CurrentIsOffscreen)
         {
             CaptureTrace.Step("copy", "miss", "no-forward-button");
             return null;
         }
-        var group = first == null ? null : ui.ControlViewWalker.GetParentElement(first);
-        var merged = group == null ? null : Button(ui, group, TreeScope.TreeScope_Children, "合并转发");
-        var two = merged ?? window.FindFirst(TreeScope.TreeScope_Descendants,
-            ui.CreatePropertyCondition(UIA_PropertyIds.UIA_NamePropertyId, "合并转发"));
-        if (two == null || two.CurrentIsOffscreen != 0)
+        var group = first == null ? null : session.Parent(first);
+        var merged = group == null ? null : Button(session, group, TreeScope.TreeScope_Children, "合并转发");
+        var two = merged != null ? merged : session.Own(window->FindFirst(TreeScope.TreeScope_Descendants,
+            session.Named("合并转发")), true);
+        if (two == null || two->CurrentIsOffscreen)
         {
             CaptureTrace.Step("copy", "miss", "no-merge-button");
             return null;
         }
-        var a = one.CurrentBoundingRectangle;
-        var b = two.CurrentBoundingRectangle;
+        var a = one->CurrentBoundingRectangle;
+        var b = two->CurrentBoundingRectangle;
         double step = (b.left + b.right - a.left - a.right) / 2d;
         // 排除隐藏的控件、历史消息中恰好出现的同名文字以及其他菜单。
         // 拆成几段判断只为让诊断能指出是哪一类几何条件不成立，判定结果与原合并条件一致。
@@ -158,7 +160,7 @@ internal static class WindowsSelection
             CaptureTrace.Step("copy", "miss", "no-button-group");
             return null;
         }
-        var copy = Button(ui, group, TreeScope.TreeScope_Children, "复制");
+        var copy = Button(session, group, TreeScope.TreeScope_Children, "复制");
         // 定位阶段 UIA 超时也允许点击后重试。图标和标准控件须指向同一排按钮。
         if (copy == null)
         {
@@ -167,12 +169,13 @@ internal static class WindowsSelection
         }
         if (Math.Abs(target.X - expected.X) > 20 * client.Scale ||
             Math.Abs(target.Y - expected.Y) > 25 * client.Scale || Math.Abs(target.Pitch - expected.Pitch) > 6 * client.Scale ||
-            GetForegroundWindow() != handle || Math.Abs(copy.CurrentBoundingRectangle.top - a.top) > 40)
+            GetForegroundWindow() != handle || Math.Abs(copy->CurrentBoundingRectangle.top - a.top) > 40)
         {
             CaptureTrace.Step("copy", "miss", "toolbar-moved");
             return null;
         }
-        if (copy.GetCurrentPattern(UIA_PatternIds.UIA_InvokePatternId) is not IUIAutomationInvokePattern invoke)
+        var invoke = session.Pattern<IUIAutomationInvokePattern>(copy, UIA_PATTERN_ID.UIA_InvokePatternId);
+        if (invoke == null)
         {
             CaptureTrace.Step("copy", "miss", "no-invoke-pattern");
             return null;
@@ -186,7 +189,7 @@ internal static class WindowsSelection
             CaptureTrace.Step("copy", "miss", "focus-lost");
             return null;
         }
-        invoke.Invoke();
+        invoke->Invoke();
         bool changed = false;
         bool owned = false;
         for (var i = 0; i < 30; i++)

@@ -1,6 +1,5 @@
 #if WINDOWS
 using System.Runtime.InteropServices;
-using Interop.UIAutomationClient;
 using MsgAgentBridge.Capture.Services;
 using Xunit;
 using Forms = System.Windows.Forms;
@@ -59,10 +58,7 @@ public sealed class NativeSelectionTests
         {
             var (handle, revision) = await ready.Task.WaitAsync(TimeSpan.FromSeconds(8));
             Assert.True(revision > 0);
-            IUIAutomation ui = new CUIAutomation();
-            var list = ui.ElementFromHandle(handle);
-            Assert.Equal(UIA_ControlTypeIds.UIA_ListControlTypeId, list.CurrentControlType);
-            var result = NativeSelection.ReadRows(ui, list, Environment.ProcessId, default);
+            var result = NativeSelection.ReadRows(handle, Environment.ProcessId, default);
             Assert.NotNull(result);
             Assert.True(result.NativeSelection);
             Assert.Equal(30, result.SelectedCount);

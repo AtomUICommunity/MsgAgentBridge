@@ -5,6 +5,41 @@ namespace MsgAgentBridge.Capture.Models;
 /// <param name="Images">按用户选择次序存放的图片字节。</param>
 public sealed record ImportBatch(string Text, IReadOnlyList<byte[]> Images)
 {
+    /// <summary>只记录本程序生成的图片序号位置，聊天原文中形似图片标记的文字不参与改写。</summary>
+    private IReadOnlyList<int> ImagePositions { get; init; } = [];
+
+    /// <summary>拼接逐条消息，并将附图行的序号换算为正文中的字符位置。</summary>
+    /// <param name="lines">保持原顺序的消息文本。</param>
+    /// <param name="images">对应的图片附件。</param>
+    /// <param name="imageRows">实际插入图片标记的消息行下标。</param>
+    internal static ImportBatch FromLines(List<string> lines, List<byte[]> images, List<int> imageRows)
+    {
+        var positions = new List<int>();
+        int start = 0;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (positions.Count < imageRows.Count && imageRows[positions.Count] == i)
+            {
+                int marker = lines[i].LastIndexOf("图片 ", StringComparison.Ordinal);
+                if (marker < 0) throw new InvalidDataException("图片编号缺失。");
+                positions.Add(start + marker + "图片 ".Length);
+            }
+            start += lines[i].Length + Environment.NewLine.Length;
+        }
+        return new(string.Join(Environment.NewLine, lines), images) { ImagePositions = positions };
+    }
+
+    /// <summary>追加时按已有图片数顺延编号，界面最多允许八张图片，序号始终为一位数。</summary>
+    /// <param name="offset">原预览保留的图片数量。</param>
+    internal string TextWithImageOffset(int offset)
+    {
+        if (offset == 0 || ImagePositions.Count == 0) return Text;
+        var text = Text.ToCharArray();
+        for (int i = 0; i < ImagePositions.Count; i++)
+            text[ImagePositions[i]] = (char)('1' + offset + i);
+        return new string(text);
+    }
+
     /// <summary>仅本机按勾选行导入时提供实际提取数，不能用文本换行数代替。</summary>
     public int SelectedCount { get; init; }
 

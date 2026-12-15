@@ -1,3 +1,4 @@
+using MsgAgentBridge.Presentation.ViewModels;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -17,6 +18,25 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // 提示出现时让键盘焦点落在取消，防止误按回车替换原草稿。
+        ImportPrompt.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == IsVisibleProperty && ImportPrompt.IsVisible)
+                Dispatcher.UIThread.Post(() => { if (ImportPrompt.IsVisible) CancelImportButton.Focus(); });
+        };
+        // 追加后将视口移到新消息处，长草稿也能立即看到末尾变化。
+        AppendImportButton.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (ImportPrompt.IsVisible || !IsVisible) return;
+            QuoteEditor.Focus();
+            QuoteEditor.CaretIndex = QuoteEditor.Text?.Length ?? 0;
+        });
+        KeyDown += (_, key) =>
+        {
+            if (key.Key != Avalonia.Input.Key.Escape || DataContext is not MainViewModel { ChoosingImport: true } vm) return;
+            vm.CancelImportCommand.Execute(null);
+            key.Handled = true;
+        };
         // 预览版保留发布后缀，便于区分使用相同三段版本号的多次修复。
         var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
         VersionLabel.Text = $"v{version ?? Program.Version}";
@@ -125,6 +145,9 @@ public partial class MainWindow : Window
     /// <param name="e">本次窗口属性变化。</param>
     private void OnWindowChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
+        // 未决提示不能藏在托盘中一直占用转发按钮。
+        if (e.Property == IsVisibleProperty && !IsVisible && DataContext is MainViewModel { ChoosingImport: true } vm)
+            vm.CancelImportCommand.Execute(null);
         if (e.Property != WindowStateProperty || WindowState != WindowState.Minimized) return;
         Dispatcher.UIThread.Post(() =>
         {

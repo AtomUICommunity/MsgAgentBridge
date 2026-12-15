@@ -14,12 +14,84 @@ public sealed class ConfirmationTests
         var desktop = new SimulatedDesktop();
         using var vm = new MainViewModel([desktop], desktop) { Quote = "已存在的草稿" };
         await vm.FromToolbarAsync(0, new("勾选内容", []) { SelectedCount = 1, NativeSelection = true });
+        Assert.True(vm.ChoosingImport);
+        Assert.Equal("已存在的草稿", vm.Quote);
+        vm.AppendImportCommand.Execute(null);
         Assert.Contains("系统选区", vm.Status);
         await vm.FromToolbarAsync(0, null, "测试时窗口失去焦点");
         Assert.Equal("测试时窗口失去焦点", vm.Status);
         Assert.Equal("已存在的草稿" + Environment.NewLine + "勾选内容", vm.Quote);
         Assert.Equal(0, desktop.Reads);
         Assert.Empty(desktop.Pending);
+    }
+
+    /// <summary>已有聊天时只读一次新剪贴板，等待期间禁止误发。替换不清空任务要求或已选对话。</summary>
+    [Fact]
+    public async Task ReplaceUsesCapturedClipboardAndKeepsTarget()
+    {
+        var desktop = new SimulatedDesktop();
+        using var vm = new MainViewModel([desktop], desktop) { Quote = "旧内容", Instruction = "任务" };
+        await vm.RefreshCommand.ExecuteAsync(null);
+        vm.SelectedProject = vm.Projects[0];
+        await Ready(vm);
+        vm.SelectedConversation = vm.Conversations[1];
+        var project = vm.SelectedProject;
+        var conversation = vm.SelectedConversation;
+        await vm.FromToolbarAsync(123);
+        Assert.True(vm.ChoosingImport);
+        Assert.True(vm.Busy);
+        Assert.Equal("旧内容", vm.Quote);
+        await vm.SendCommand.ExecuteAsync(null);
+        await vm.PasteCommand.ExecuteAsync(null);
+        vm.ClearCommand.Execute(null);
+        Assert.Empty(desktop.Pending);
+        Assert.Equal("旧内容", vm.Quote);
+        vm.ReplaceImportCommand.Execute(null);
+        Assert.False(vm.Busy);
+        Assert.False(vm.ChoosingImport);
+        Assert.Equal(1, desktop.Reads);
+        Assert.Equal("已选消息", vm.Quote);
+        Assert.Equal("任务", vm.Instruction);
+        Assert.Same(project, vm.SelectedProject);
+        Assert.Same(conversation, vm.SelectedConversation);
+    }
+
+    /// <summary>合并超限时不能追加，取消不改草稿，再次转发可选择替换。</summary>
+    [Fact]
+    public async Task OversizeCombinationCanStillReplaceOrCancel()
+    {
+        var desktop = new SimulatedDesktop();
+        var old = new string('x', 50000);
+        using var vm = new MainViewModel([desktop], desktop) { Quote = old };
+        await vm.FromToolbarAsync(0, new("本次", []));
+        Assert.True(vm.ChoosingImport);
+        Assert.False(vm.CanAppendImport);
+        vm.AppendImportCommand.Execute(null);
+        Assert.True(vm.ChoosingImport);
+        vm.CancelImportCommand.Execute(null);
+        Assert.Equal(old, vm.Quote);
+        Assert.False(vm.Busy);
+        await vm.FromToolbarAsync(0, new("另一次", []));
+        vm.ReplaceImportCommand.Execute(null);
+        Assert.Equal("另一次", vm.Quote);
+        Assert.Empty(desktop.Pending);
+    }
+
+    /// <summary>新批次不可用时不要求移除原草稿，坏图片在替换前被拦截。</summary>
+    [Fact]
+    public async Task BadBatchNeverClearsOriginal()
+    {
+        var desktop = new SimulatedDesktop();
+        using var vm = new MainViewModel([desktop], desktop) { Quote = "保留" };
+        await vm.FromToolbarAsync(0, new(" ", []));
+        Assert.False(vm.ChoosingImport);
+        await vm.FromToolbarAsync(0, new(new string('a', 50001), []));
+        Assert.False(vm.ChoosingImport);
+        await vm.FromToolbarAsync(0, new("坏图片", [[1]]));
+        vm.ReplaceImportCommand.Execute(null);
+        Assert.False(vm.Busy);
+        Assert.Equal("保留", vm.Quote);
+        Assert.Empty(vm.Pictures);
     }
 
     /// <summary>客户端若一次提供三十条文本，预览应完整保留顺序，包括内容相同的不同消息。</summary>
@@ -62,6 +134,8 @@ public sealed class ConfirmationTests
         using var vm = new MainViewModel([desktop], desktop) { Quote = "草稿" };
         string batch = string.Join(Environment.NewLine, "第一条", "第二条", "第三条");
         await vm.FromToolbarAsync(0, new(batch, []) { SelectedCount = 3 });
+        Assert.True(vm.ChoosingImport);
+        vm.AppendImportCommand.Execute(null);
         Assert.Contains("3 条", vm.Status);
         Assert.Equal("草稿" + Environment.NewLine + batch, vm.Quote);
         await vm.FromToolbarAsync(0);

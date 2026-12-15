@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace MsgAgentBridge.Codex.Transport;
 
@@ -38,20 +39,20 @@ internal sealed class AppServer : IDisposable
     /// <param name="token">限制握手等待时间。</param>
     internal async Task ConnectAsync(CancellationToken token)
     {
-        await CallAsync("initialize", new
+        await CallAsync("initialize", new JsonObject
         {
-            clientInfo = new { name = "msg_agent_bridge", title = "MsgAgentBridge", version = Program.Version },
-            capabilities = new { experimentalApi = true }
+            ["clientInfo"] = new JsonObject { ["name"] = "msg_agent_bridge", ["title"] = "MsgAgentBridge", ["version"] = Program.Version },
+            ["capabilities"] = new JsonObject { ["experimentalApi"] = true }
         }, token);
-        await WriteAsync(new { method = "initialized", @params = new { } }, token);
+        await WriteAsync(new JsonObject { ["method"] = "initialized", ["params"] = new JsonObject() }, token);
     }
 
     /// <summary>编码一条换行分隔的 JSON 请求，不保留明文临时文件。</summary>
     /// <param name="message">待传输对象。</param>
     /// <param name="token">取消写入。</param>
-    private async Task WriteAsync(object message, CancellationToken token)
+    private async Task WriteAsync(JsonObject message, CancellationToken token)
     {
-        await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(message).AsMemory(), token);
+        await process.StandardInput.WriteLineAsync(message.ToJsonString().AsMemory(), token);
         await process.StandardInput.FlushAsync(token);
     }
 
@@ -64,11 +65,15 @@ internal sealed class AppServer : IDisposable
         {
             var line = await process.StandardOutput.ReadLineAsync(token)
                 ?? throw new IOException("Codex 进程已退出，请检查 CLI 配置。");
-            var message = JsonSerializer.Deserialize<JsonElement>(line);
+            var message = JsonElement.Parse(line);
             if (!message.TryGetProperty("method", out var method)) return message;
             if (message.TryGetProperty("id", out var id))
             {
-                await WriteAsync(new { id, error = new { code = -32601, message = "Interactive requests disabled" } }, token);
+                await WriteAsync(new JsonObject
+                {
+                    ["id"] = JsonValue.Create(id),
+                    ["error"] = new JsonObject { ["code"] = -32601, ["message"] = "Interactive requests disabled" }
+                }, token);
             }
             else if (method.GetString() == "turn/completed")
                 completions.Add(message.GetProperty("params"));
@@ -83,10 +88,10 @@ internal sealed class AppServer : IDisposable
     /// <param name="token">取消写入或等待。</param>
     /// <returns>服务端 result 节点。</returns>
     /// <exception cref="ServerError">服务端返回协议错误。</exception>
-    internal async Task<JsonElement> CallAsync(string method, object args, CancellationToken token)
+    internal async Task<JsonElement> CallAsync(string method, JsonObject args, CancellationToken token)
     {
         int id = ++serial;
-        await WriteAsync(new { method, id, @params = args }, token);
+        await WriteAsync(new JsonObject { ["method"] = method, ["id"] = id, ["params"] = args }, token);
         while (true)
         {
             var response = await ReadAsync(token);

@@ -57,7 +57,8 @@ internal static class AgentCatalog
             {
                 var start = new ProcessStartInfo(custom);
                 var options = Environment.GetEnvironmentVariable("MSGAGENTBRIDGE_ACP_ARGS") ?? "[]";
-                foreach (var argument in JsonSerializer.Deserialize<string[]>(options) ?? []) start.ArgumentList.Add(argument);
+                foreach (var argument in JsonElement.Parse(options).EnumerateArray())
+                    start.ArgumentList.Add(argument.GetString() ?? throw new JsonException("启动参数必须是字符串。"));
                 return start;
             }, custom));
         }

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace MsgAgentBridge.Acp.Transport;
 
@@ -38,10 +39,10 @@ internal sealed class AcpConnection : IDisposable
     /// <param name="token">终止本次握手。</param>
     internal async Task InitializeAsync(CancellationToken token)
     {
-        var result = await RequestAsync("initialize", new
+        var result = await RequestAsync("initialize", new JsonObject
         {
-            protocolVersion = 1, clientCapabilities = new { },
-            clientInfo = new { name = "msg-agent-bridge", version = Program.Version }
+            ["protocolVersion"] = 1, ["clientCapabilities"] = new JsonObject(),
+            ["clientInfo"] = new JsonObject { ["name"] = "msg-agent-bridge", ["version"] = Program.Version }
         }, token);
         if (result.GetProperty("protocolVersion").GetInt32() != 1) throw new IOException("客户端不支持 ACP v1。");
         capabilities = result.GetProperty("agentCapabilities");
@@ -50,9 +51,9 @@ internal sealed class AcpConnection : IDisposable
     /// <summary>发送单行 JSON-RPC 帧，不保留传输内容或写临时文件。</summary>
     /// <param name="message">请求或对反向请求的拒绝应答。</param>
     /// <param name="token">限制写入时间。</param>
-    private async Task WriteAsync(object message, CancellationToken token)
+    private async Task WriteAsync(JsonObject message, CancellationToken token)
     {
-        await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(message).AsMemory(), token);
+        await process.StandardInput.WriteLineAsync(message.ToJsonString().AsMemory(), token);
         await process.StandardInput.FlushAsync(token);
     }
 
@@ -61,24 +62,32 @@ internal sealed class AcpConnection : IDisposable
     /// <param name="args">精确项目、会话或任务参数。</param>
     /// <param name="token">取消读写，调用方随即关闭进程。</param>
     /// <returns>服务端的 result 对象。</returns>
-    internal async Task<JsonElement> RequestAsync(string method, object args, CancellationToken token)
+    internal async Task<JsonElement> RequestAsync(string method, JsonObject args, CancellationToken token)
     {
         int id = ++serial;
-        await WriteAsync(new { jsonrpc = "2.0", id, method, @params = args }, token);
+        await WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = args }, token);
         while (true)
         {
             var line = await process.StandardOutput.ReadLineAsync(token) ??
                 throw new IOException("ACP 客户端已退出。请检查版本、登录状态和启动参数。");
             if (string.IsNullOrWhiteSpace(line)) continue;
-            var packet = JsonSerializer.Deserialize<JsonElement>(line);
+            var packet = JsonElement.Parse(line);
             if (!packet.TryGetProperty("id", out var key)) continue;
             if (packet.TryGetProperty("method", out var callback))
             {
                 // 不因聊天中的文字授予权限，也不代为批准原客户端发来的工具申请。
                 if (callback.GetString() == "session/request_permission")
-                    await WriteAsync(new { jsonrpc = "2.0", id = key, result = new { outcome = new { outcome = "cancelled" } } }, token);
+                    await WriteAsync(new JsonObject
+                    {
+                        ["jsonrpc"] = "2.0", ["id"] = JsonValue.Create(key),
+                        ["result"] = new JsonObject { ["outcome"] = new JsonObject { ["outcome"] = "cancelled" } }
+                    }, token);
                 else
-                    await WriteAsync(new { jsonrpc = "2.0", id = key, error = new { code = -32601, message = "Unsupported" } }, token);
+                    await WriteAsync(new JsonObject
+                    {
+                        ["jsonrpc"] = "2.0", ["id"] = JsonValue.Create(key),
+                        ["error"] = new JsonObject { ["code"] = -32601, ["message"] = "Unsupported" }
+                    }, token);
                 continue;
             }
             if (key.ValueKind != JsonValueKind.Number || key.GetInt32() != id) continue;

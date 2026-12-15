@@ -21,6 +21,7 @@ internal static class WeChatAttachments
         var slots = messages.Count(message => WeChatCopyReader.IsPicture(message.Text));
         bool direct = slots > 0 && clipboardImages.Count == slots;
         var candidates = MatchPreviews(messages, visible);
+        var imageRows = new List<int>();
         var images = new List<byte[]>();
         var lines = new List<string>(messages.Count);
         int index = 0, previews = 0, missingStickers = 0, videos = 0, remaining = 12 * 1024 * 1024;
@@ -42,6 +43,7 @@ internal static class WeChatAttachments
                 if (bytes is { Length: > 0 } && bytes.Length <= remaining && images.Count < 8)
                 {
                     remaining -= bytes.Length;
+                    imageRows.Add(lines.Count);
                     images.Add(bytes);
                     if (original == null || sticker) previews++;
                     body = sticker ? $"[图片 {images.Count}，动画表情静态预览]"
@@ -55,7 +57,7 @@ internal static class WeChatAttachments
             }
             lines.Add(MultiSelectCopy.Format(message, body));
         }
-        return new(string.Join(Environment.NewLine, lines), images)
+        return ImportBatch.FromLines(lines, images, imageRows) with
         {
             CompleteSelection = true,
             SelectedCount = messages.Count,

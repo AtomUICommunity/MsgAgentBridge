@@ -196,7 +196,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return Task.CompletedTask;
     }
 
-    /// <summary>将单批输入整体校验后追加，取消或超限不改动之前的草稿。</summary>
+    /// <summary>只暂存已经核实的新批次，等待选择期间不再次读取剪贴板或修改原草稿。</summary>
+    private (ImportBatch Batch, string Status)? pendingImport;
+
+    /// <summary>有待处理的转发时，主窗口遮罩阻止误发旧草稿。</summary>
+    [ObservableProperty]
+    public partial bool ChoosingImport { get; private set; }
+
+    /// <summary>只展示新旧图文数量，避免把聊天正文重复显示在提示框中。</summary>
+    [ObservableProperty]
+    public partial string ImportSummary { get; private set; } = "";
+
+    /// <summary>合并超限时仍允许用户取消或用本批次替换原预览。</summary>
+    [ObservableProperty]
+    public partial bool CanAppendImport { get; private set; }
+
+    /// <summary>在修改预览前校验新批次和合并结果，手动粘贴、文件导入仍按原有方式追加。</summary>
     /// <param name="files">为真时仅访问显式选择的文件。</param>
     /// <param name="stamp">自动复制时对应的剪贴板序号，手动粘贴为空。</param>
     /// <param name="captured">已核对范围的本机识别结果，存在时不调用系统剪贴板。</param>
@@ -207,24 +222,101 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             ImportBatch? batch = captured ?? (files ? await importer.FilesAsync() : await importer.PasteAsync(stamp));
-            if (batch == null) return;
-            string next = string.Join(Environment.NewLine, new[] { Quote, batch.Text }.Where(t => t.Length > 0));
-            if (next.Length > 50000 || batch.Images.Count + Pictures.Count > 8 ||
-                batch.Images.Sum(b => b.Length) + Pictures.Sum(p => p.Bytes.Length) > 12 * 1024 * 1024)
-                throw new InvalidDataException("每次最多 5 万字、8 张图片，图片合计不超过 12 MB。");
-            var added = batch.Images.Select(b => new Picture(b)).ToList();
-            Quote = next;
-            foreach (var item in added) Pictures.Add(item);
-            Status = batch.NativeSelection ? $"系统选区直接返回了 {batch.SelectedCount} 条消息。请核对数量和顺序。"
-                : batch.CompleteSelection
-                ? ClipboardStatus(batch)
-                : captured != null
-                ? $"仅导入当前可见的 {batch.SelectedCount} 条勾选消息。请核对范围，缺少的内容可手动粘贴或导入。"
+            if (batch == null || lifetime.IsCancellationRequested) return;
+            if (string.IsNullOrWhiteSpace(batch.Text) && batch.Images.Count == 0)
+                throw new InvalidDataException("没有可导入的文字或图片，原预览已保留。");
+            if (!Fits(batch, false)) throw new InvalidDataException(ImportLimit);
+
+            var status = batch.NativeSelection ? $"系统选区直接返回了 {batch.SelectedCount} 条消息。请核对数量和顺序。"
+                : batch.CompleteSelection ? ClipboardStatus(batch)
+                : captured != null ? $"仅导入当前可见的 {batch.SelectedCount} 条勾选消息。请核对范围，缺少的内容可手动粘贴或导入。"
                 : stamp.HasValue ? "已通过原生批量复制导入。请核对首尾消息、数量和图片。"
                 : "已追加到预览，请核对消息范围、顺序和图片。";
+            if ((captured != null || stamp.HasValue) && (Quote.Length != 0 || Pictures.Count != 0))
+            {
+                CanAppendImport = Fits(batch, true);
+                ImportSummary = $"原有 {Quote.Length} 字符、{Pictures.Count} 张图片。本次转发 {batch.Text.Length} 字符、{batch.Images.Count} 张图片。";
+                pendingImport = (batch, status);
+                ChoosingImport = true;
+                return;
+            }
+            ApplyImport(batch, status, true);
         }
         catch (Exception e) { CaptureTrace.Fail("import", e); Status = Describe(e); }
-        finally { Busy = false; }
+        finally { Busy = ChoosingImport; }
+    }
+
+    /// <summary>单次发送支持的图文上限，追加和替换使用同一标准。</summary>
+    private const string ImportLimit = "每次最多 5 万字、8 张图片，图片合计不超过 12 MB。";
+
+    /// <summary>追加时计入原有附件和两段正文之间的换行，替换时仅检查本次导入。</summary>
+    /// <param name="batch">本次确认来源的图文。</param>
+    /// <param name="append">是否累计原预览的内容。</param>
+    private bool Fits(ImportBatch batch, bool append)
+    {
+        int prefix = append ? Quote.Length : 0;
+        if (prefix > 0 && batch.Text.Length > 0) prefix += Environment.NewLine.Length;
+        return batch.Text.Length <= 50000 - prefix && batch.Images.Count + (append ? Pictures.Count : 0) <= 8 &&
+            batch.Images.Sum(b => (long)b.Length) + (append ? Pictures.Sum(p => (long)p.Bytes.Length) : 0) <= 12 * 1024 * 1024;
+    }
+
+    /// <summary>保留原预览，把新批次追加到末尾。</summary>
+    [RelayCommand]
+    private void AppendImport()
+    {
+        if (CanAppendImport) ResolveImport(true);
+    }
+
+    /// <summary>移除原有聊天和图片，保留任务要求和已选发送目标。</summary>
+    [RelayCommand]
+    private void ReplaceImport() => ResolveImport(false);
+
+    /// <summary>取消时仅释放待确认批次，原草稿完整保留。</summary>
+    [RelayCommand]
+    private void CancelImport() => ResolveImport(null);
+
+    /// <summary>只处理当前待选批次一次，解除编辑和发送限制。</summary>
+    /// <param name="append">真为追加，假为替换，空为取消。</param>
+    private void ResolveImport(bool? append)
+    {
+        if (pendingImport is not { } pending) return;
+        pendingImport = null;
+        try
+        {
+            if (append.HasValue) ApplyImport(pending.Batch, pending.Status, append.Value);
+            else Status = "已取消本次导入，原预览已保留。";
+        }
+        catch (Exception e) { CaptureTrace.Fail("import", e); Status = Describe(e); }
+        finally
+        {
+            ChoosingImport = false;
+            Busy = false;
+        }
+    }
+
+    /// <summary>先准备好全部缩略图，任一解码失败时保留原图文，避免替换到一半丢失草稿。</summary>
+    /// <param name="batch">本次确认来源的图文。</param>
+    /// <param name="status">导入成功后展示的来源及结果说明。</param>
+    /// <param name="append">追加时保留原有图文，替换时移除。</param>
+    private void ApplyImport(ImportBatch batch, string status, bool append)
+    {
+        if (!Fits(batch, append)) throw new InvalidDataException(ImportLimit);
+        string next = batch.TextWithImageOffset(append ? Pictures.Count : 0);
+        if (append && Quote.Length > 0) next = next.Length == 0 ? Quote : Quote + Environment.NewLine + next;
+        var added = new List<Picture>();
+        try
+        {
+            foreach (var bytes in batch.Images) added.Add(new Picture(bytes));
+        }
+        catch
+        {
+            foreach (var picture in added) picture.Dispose();
+            throw;
+        }
+        if (!append) ClearPictures();
+        Quote = next;
+        foreach (var item in added) Pictures.Add(item);
+        Status = status;
     }
 
     /// <summary>显示实际导入数量和图片来源，区分原始剪贴板图像、界面预览图和缺失附件。</summary>
@@ -253,9 +345,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Clear()
     {
+        if (ChoosingImport) return;
+        ClearPictures();
+        Quote = Instruction = "";
+    }
+
+    /// <summary>移除附件并释放缩略图，不修改任务和目标。</summary>
+    private void ClearPictures()
+    {
         foreach (var picture in Pictures) picture.Dispose();
         Pictures.Clear();
-        Quote = Instruction = "";
     }
 
     /// <summary>点击发送时校验目标并提交当前图文。投递失败保留草稿，收到完成回执后清空。</summary>
@@ -308,6 +407,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>退出应用时取消等待中的列表和投递，清理临时图像。</summary>
     public void Dispose()
     {
+        CancelImport();
         lifetime.Cancel();
         lifetime.Dispose();
         Clear();

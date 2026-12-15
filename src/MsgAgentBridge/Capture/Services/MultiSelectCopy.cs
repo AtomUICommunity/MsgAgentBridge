@@ -90,6 +90,7 @@ internal static class MultiSelectCopy
             return null;
         }
         // 图片消息只带文件名，原图按名字去客户端缓存里取；取不到就保留占位符，不静默丢条。
+        var imageRows = new List<int>();
         var images = new List<byte[]>();
         var lines = new List<string>(messages.Count);
         var attached = 0;
@@ -102,6 +103,7 @@ internal static class MultiSelectCopy
                     body = $"{body}（原图未附带：超出单次 {MaxImages} 张上限）";
                 else if (ImageCacheLocator.Find(name) is { } picture)
                 {
+                    imageRows.Add(lines.Count);
                     images.Add(picture);
                     attached++;
                     body = $"[图片 {images.Count}]";
@@ -111,7 +113,7 @@ internal static class MultiSelectCopy
         }
         CaptureTrace.Step("clipboard", "hit",
             $"rows={messages.Count} fresh={(changed ? 1 : 0)} images={images.Count}");
-        return new(string.Join(Environment.NewLine, lines), images)
+        return ImportBatch.FromLines(lines, images, imageRows) with
         {
             SelectedCount = messages.Count,
             CompleteSelection = true

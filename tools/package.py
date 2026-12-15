@@ -1,4 +1,4 @@
-"""--rid 在当前平台构建可更新的正式包。省略时保留原有手工分发的 ZIP 打包方式。
+"""--rid 在当前平台构建 Native AOT 更新包。省略时从各平台已发布的原生目录生成 ZIP。
 
 本地验证示例
     python tools/package.py --rid win-x64
@@ -28,11 +28,14 @@ root = Path(__file__).resolve().parents[1]
 artifacts = root / "artifacts"
 rids = ("win-x64", "linux-x64", "osx-x64", "osx-arm64")
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-parser.add_argument("--rid", choices=rids, help="执行普通自包含发布并生成 Velopack 更新渠道")
+parser.add_argument("--rid", choices=rids, help="执行 Native AOT 发布并生成 Velopack 更新渠道")
+parser.add_argument("--aot", action="store_true", help=argparse.SUPPRESS)
 parser.add_argument("--tag", help="校验 GitHub 标签必须等于 v 加项目版本号")
 parser.add_argument("--source", type=Path, default=artifacts, help="包含四个平台发布目录的暂存目录")
 parser.add_argument("--windows-only", action="store_true", help="仅更新 Windows，在校验其他平台的现有包后重新计算校验和")
 options = parser.parse_args()
+if options.aot and not options.rid:
+    parser.error("--aot 需要指定 --rid")
 staging = options.source
 project = root / "src/MsgAgentBridge/MsgAgentBridge.csproj"
 config = ET.parse(project)
@@ -45,8 +48,8 @@ info = dict(CFBundleExecutable="MsgAgentBridge", CFBundleName="MsgAgentBridge", 
             NSAppleEventsUsageDescription="用于定位微信多选转发按钮。")
 
 
-def atom_license():
-    assets = json.loads((project.parent / "obj/project.assets.json").read_text(encoding="utf-8-sig"))
+def atom_license(obj=project.parent / "obj"):
+    assets = json.loads((obj / "project.assets.json").read_text(encoding="utf-8-sig"))
     atom = next(key for key in assets["libraries"] if key.startswith("AtomUI.Desktop.Controls/"))
     return next(path for folder in assets["packageFolders"]
                 if (path := Path(folder) / assets["libraries"][atom]["path"] / "LICENSE").exists())
@@ -61,15 +64,31 @@ def verify_windows_icon(path):
         raise ValueError(f"无法读取 Windows 图标 {path}")
 
 
+def verify_native(source, exe):
+    # 原生主程序不依赖同名托管程序集，拒绝旧目录或混合输出。
+    if not (source / exe).is_file() or (source / "MsgAgentBridge.dll").exists():
+        raise ValueError(f"需要干净的 Native AOT 发布目录 {source}")
+
+
 def pack_release(rid, source):
-    subprocess.run(["dotnet", "publish", project, "-c", "Release", "-r", rid,
-                    "--self-contained", "-o", source],
-                   cwd=root, check=True)
+    build = artifacts / "aot-build" / rid
+    command = ["dotnet", "publish", project, "-c", "Release", "-r", rid, "--self-contained", "-o", source]
+    # 各平台使用独立的 AOT 构建目录，避免混入日常调试文件。
+    command.extend(["-p:PublishAot=true", "--artifacts-path", build, "-m:1"])
+    subprocess.run(command, cwd=root, check=True)
     exe = "MsgAgentBridge.exe" if rid.startswith("win") else "MsgAgentBridge"
-    for name in (exe, "MsgAgentBridge.dll", "Capture/Native/toolbar.py", "Capture/Native/toolbar.js"):
+    verify_native(source, exe)
+    # 调试符号保留在构建目录中，不放入分发包。
+    for item in source.iterdir():
+        if item.is_file() and item.suffix in (".pdb", ".dbg"):
+            item.unlink()
+        elif item.is_dir() and item.name == "MsgAgentBridge.dSYM":
+            shutil.rmtree(item)
+    for name in ("Capture/Native/toolbar.py", "Capture/Native/toolbar.js"):
         if not (source / name).is_file():
             raise FileNotFoundError(source / name)
-    shutil.copyfile(atom_license(), source / "AtomUI-LICENSE.txt")
+    obj = build / "obj" / project.stem
+    shutil.copyfile(atom_license(obj), source / "AtomUI-LICENSE.txt")
     vpk_version = config.find("ItemGroup/PackageReference[@Include='Velopack']").get("Version")
     tools = artifacts / "tools" / vpk_version
     vpk = tools / ("vpk.exe" if rid.startswith("win") else "vpk")
@@ -102,7 +121,7 @@ def pack_release(rid, source):
                 or release["Type"] != "Full"
                 or hashlib.sha256(package.read_bytes()).hexdigest() != release["SHA256"].lower()):
             raise ValueError(f"无效更新清单 {feed}")
-        destination = artifacts / "releases" / version / rid
+        destination = artifacts / "aot-releases" / version / rid
         destination.mkdir(parents=True, exist_ok=True)
         for file in output.iterdir():
             if file.is_file():
@@ -123,20 +142,20 @@ checksums = []
 for rid in rids:
     source = staging / rid
     exe = "MsgAgentBridge.exe" if rid.startswith("win") else "MsgAgentBridge"
-    assert (source / exe).is_file() and (source / "MsgAgentBridge.dll").is_file()
+    verify_native(source, exe)
     mac = rid.startswith("osx")
     base = "MsgAgentBridge.app/Contents/MacOS/" if mac else "MsgAgentBridge/"
     target = artifacts / ("MsgAgentBridge-" + rid + ".zip")
     if options.windows_only and rid != "win-x64":
         with zipfile.ZipFile(target) as previous:
-            assert previous.read(base + "MsgAgentBridge.dll") == (source / "MsgAgentBridge.dll").read_bytes()
+            assert previous.read(base + exe) == (source / exe).read_bytes()
         checksums.append(hashlib.sha256(target.read_bytes()).hexdigest() + "  " + target.name)
         continue
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=5) as out:
         if mac:
             out.writestr("MsgAgentBridge.app/Contents/Info.plist", plistlib.dumps(info))
         for path in sorted(source.rglob("*")):
-            if not path.is_file() or path.suffix == ".pdb":
+            if not path.is_file() or path.suffix in (".pdb", ".dbg") or "MsgAgentBridge.dSYM" in path.parts:
                 continue
             entry = zipfile.ZipInfo.from_file(path, base + path.relative_to(source).as_posix())
             entry.create_system = 3
@@ -145,7 +164,7 @@ for rid in rids:
         out.write(license_file, "AtomUI-LICENSE.txt")
     with zipfile.ZipFile(target) as package:
         assert package.testzip() is None
-        assert package.read(base + "MsgAgentBridge.dll") == (source / "MsgAgentBridge.dll").read_bytes()
+        assert package.read(base + exe) == (source / exe).read_bytes()
         assert package.getinfo(base + exe).external_attr >> 16 & 0o111
         assert package.read(base + "Capture/Native/toolbar.py")
         assert package.read(base + "Capture/Native/toolbar.js")

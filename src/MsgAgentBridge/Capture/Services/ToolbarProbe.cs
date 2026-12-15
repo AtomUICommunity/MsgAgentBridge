@@ -9,7 +9,7 @@ internal static class ToolbarProbe
     private static Task<Toolbar?>? detection;
     /// <summary>每次都重新确认工具栏。UIA 无响应时允许检查底部三个图标，过期匹配不能沿用。</summary>
     /// <returns>仅当窗口保持前台且本次发现转发工具栏时返回锚点。</returns>
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
     private static async Task<Toolbar?> WindowsAnchorAsync()
     {
         var window = WindowsSelection.Foreground();
@@ -34,7 +34,8 @@ internal static class ToolbarProbe
     /// <returns>可定位按钮组时返回屏幕坐标，否则为空。</returns>
     internal static async Task<Toolbar?> DetectAsync()
     {
-        if (OperatingSystem.IsWindows()) return await WindowsAnchorAsync();
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) return await WindowsAnchorAsync();
+        if (OperatingSystem.IsWindows()) return null;
         bool mac = OperatingSystem.IsMacOS();
         var script = Path.Combine(AppContext.BaseDirectory, "Capture", "Native", mac ? "toolbar.js" : "toolbar.py");
         var start = new ProcessStartInfo(mac ? "/usr/bin/osascript" : "/usr/bin/python3")

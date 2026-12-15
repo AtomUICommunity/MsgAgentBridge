@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using MsgAgentBridge.Codex.Transport;
 using MsgAgentBridge.Routing.Services;
 using MsgAgentBridge.Routing.Contracts;
@@ -28,7 +29,7 @@ public sealed class CodexAgent : IAgent
     /// <param name="args">生成包含一致筛选条件的翻页参数。</param>
     /// <param name="token">取消后不再翻页。</param>
     /// <returns>逐项枚举服务端元数据。</returns>
-    private static async IAsyncEnumerable<JsonElement> Pages(AppServer server, string method, Func<string?, object> args,
+    private static async IAsyncEnumerable<JsonElement> Pages(AppServer server, string method, Func<string?, JsonObject> args,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
         string? cursor = null;
@@ -50,7 +51,7 @@ public sealed class CodexAgent : IAgent
         var projects = new List<Project>();
         try
         {
-            await foreach (var project in Pages(server, "project/list", cursor => new { cursor, limit = 100 }, token))
+            await foreach (var project in Pages(server, "project/list", cursor => new JsonObject { ["cursor"] = cursor, ["limit"] = 100 }, token))
             {
                 var id = project.GetProperty("id").GetString();
                 if (string.IsNullOrWhiteSpace(id)) continue;
@@ -90,16 +91,16 @@ public sealed class CodexAgent : IAgent
     /// <param name="project">选定项目，发现目录时为空。</param>
     /// <param name="id">投递前重新检查的会话 ID，普通列表为空。</param>
     /// <returns>精确匹配的列表查询。</returns>
-    private static object Query(string? cursor, Project? project, string? id)
+    private static JsonObject Query(string? cursor, Project? project, string? id)
     {
-        var args = new Dictionary<string, object?>
+        var args = new JsonObject
         {
             ["cursor"] = cursor, ["limit"] = 100, ["currentAccountOnly"] = true, ["archived"] = false,
             ["useStateDbOnly"] = true, ["sortKey"] = "updated_at", ["cwd"] = project?.Root
         };
         // 缺省 projectId 才会同时返回已分配及未分配的线程；显式 null 仅返回未分配。
         if (id != null || project?.IncludeDirectoryThreads != true) args["projectId"] = project?.Id;
-        if (id != null) args["includedThreadIds"] = new[] { id };
+        if (id != null) args["includedThreadIds"] = new JsonArray(id);
         return args;
     }
 
@@ -146,12 +147,16 @@ public sealed class CodexAgent : IAgent
     /// <summary>将原文封装为独立 JSON 数据，图片通过内联数据传递，避免换文件和引用逃逸。</summary>
     /// <param name="draft">内存快照，文本与图片至少一项非空。</param>
     /// <returns>按预览顺序排列的输入项。</returns>
-    internal static object[] Input(Forward draft)
+    internal static JsonArray Input(Forward draft)
     {
         string text = QuotedPrompt.Build(draft);
-        var inputs = new List<object> { new { type = "text", text, text_elements = Array.Empty<object>() } };
-        inputs.AddRange(draft.Images.Select(image => new { type = "image", url = "data:image/png;base64," + Convert.ToBase64String(image) }));
-        return inputs.ToArray();
+        var inputs = new JsonArray(new JsonObject
+        {
+            ["type"] = "text", ["text"] = text, ["text_elements"] = new JsonArray()
+        });
+        foreach (var image in draft.Images)
+            inputs.Add((JsonNode)new JsonObject { ["type"] = "image", ["url"] = "data:image/png;base64," + Convert.ToBase64String(image) });
+        return inputs;
     }
 
     /// <inheritdoc/>
@@ -165,7 +170,7 @@ public sealed class CodexAgent : IAgent
         await server.ConnectAsync(token);
         if (project.Id is { } projectId)
         {
-            var result = await server.CallAsync("project/read", new { projectId }, token);
+            var result = await server.CallAsync("project/read", new JsonObject { ["projectId"] = projectId }, token);
             var current = result.GetProperty("project");
             if (Field(current, "id") != projectId || Field(current, "name") != project.Name ||
                 !current.GetProperty("roots").EnumerateArray().Any(root => project.Matches(Field(root, "path") ?? "")))
@@ -189,16 +194,16 @@ public sealed class CodexAgent : IAgent
             if (match.ValueKind == JsonValueKind.Undefined)
                 throw new InvalidOperationException("原对话已归档、移动或不可用。");
             Check(match, draft);
-            var read = await server.CallAsync("thread/read", new { threadId, includeTurns = false }, token);
+            var read = await server.CallAsync("thread/read", new JsonObject { ["threadId"] = threadId, ["includeTurns"] = false }, token);
             Check(read.GetProperty("thread"), draft);
-            response = await server.CallAsync("thread/resume", new { threadId, excludeTurns = true }, token);
+            response = await server.CallAsync("thread/resume", new JsonObject { ["threadId"] = threadId, ["excludeTurns"] = true }, token);
         }
         else
         {
-            response = await server.CallAsync("thread/start", new
+            response = await server.CallAsync("thread/start", new JsonObject
             {
-                cwd = project.Root, projectId = project.Id, ephemeral = false, sandbox = "read-only",
-                approvalPolicy = "never"
+                ["cwd"] = project.Root, ["projectId"] = project.Id, ["ephemeral"] = false,
+                ["sandbox"] = "read-only", ["approvalPolicy"] = "never"
             }, token);
         }
         var id = Check(response.GetProperty("thread"), draft);
@@ -208,10 +213,10 @@ public sealed class CodexAgent : IAgent
         // 自此开始断线就可能已经送达，保留线程号供人工核对，禁止自动重试。
         try
         {
-            var started = await server.CallAsync("turn/start", new
+            var started = await server.CallAsync("turn/start", new JsonObject
             {
-                threadId = id, input, approvalPolicy = "never",
-                sandboxPolicy = new { type = "readOnly", networkAccess = false }
+                ["threadId"] = id, ["input"] = input, ["approvalPolicy"] = "never",
+                ["sandboxPolicy"] = new JsonObject { ["type"] = "readOnly", ["networkAccess"] = false }
             }, token);
             var turn = started.GetProperty("turn");
             var status = Field(turn, "status");
