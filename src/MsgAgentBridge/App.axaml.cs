@@ -50,7 +50,7 @@ public partial class App : Application
             window.StartUpdates(ReleaseUpdates.Create());
             var agents = AgentCatalog.Create(text => (window.Clipboard ??
                 throw new InvalidOperationException("无法访问系统剪贴板。")).SetTextAsync(text));
-            var vm = new MainViewModel(agents, new DesktopImporter(window));
+            var vm = new MainViewModel(agents, new DesktopImporter(window), uri => window.Launcher.LaunchUriAsync(uri));
             window.DataContext = vm;
             // 桌面生命周期会自动显示 MainWindow。登录启动时暂不指定，首次打开再绑定。
             bool tray = OperatingSystem.IsWindows() && desktop.Args?.Contains(WindowsStartup.TrayArgument) == true;

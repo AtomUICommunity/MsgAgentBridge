@@ -9,11 +9,11 @@
 <p align="center"><strong>Send selected WeChat and WeCom messages to an AI conversation in your project.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/NaChoFan/MsgAgentBridge/releases/latest">Download</a> ·
+  <a href="https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest">Download</a> ·
   <a href="#example">Example</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#supported-clients">Supported clients</a> ·
-  <a href="https://github.com/NaChoFan/MsgAgentBridge/issues">Report an issue</a> ·
+  <a href="https://github.com/AtomUICommunity/MsgAgentBridge/issues">Report an issue</a> ·
   <a href="#acknowledgments">Acknowledgments</a> ·
   <a href="LICENSE">MIT</a>
 </p>
@@ -43,12 +43,12 @@ The desktop app currently uses Simplified Chinese. This guide includes the label
 
 | Platform | Latest release | Import options |
 | --- | --- | --- |
-| Windows x64 | [Installer](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-win-x64-Setup.exe) · [Portable ZIP](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-win-x64-Portable.zip) | Select messages in WeChat or WeCom, paste, or import files |
-| macOS Apple Silicon | [Installer](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-arm64-Setup.pkg) · [Portable ZIP](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-arm64-Portable.zip) | Paste or import files |
-| macOS Intel | [Installer](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-x64-Setup.pkg) · [Portable ZIP](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-x64-Portable.zip) | Paste or import files |
-| Linux x64 | [AppImage](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-linux-x64.AppImage) | Mark the AppImage as executable, launch it, then paste or import files |
+| Windows x64 | [Installer](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-win-x64-Setup.exe) · [Portable ZIP](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-win-x64-Portable.zip) | Select messages in WeChat or WeCom, paste, or import files |
+| macOS Apple Silicon | [Installer](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-arm64-Setup.pkg) · [Portable ZIP](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-arm64-Portable.zip) | Paste or import files |
+| macOS Intel | [Installer](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-x64-Setup.pkg) · [Portable ZIP](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-x64-Portable.zip) | Paste or import files |
+| Linux x64 | [AppImage](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-linux-x64.AppImage) | Mark the AppImage as executable, launch it, then paste or import files |
 
-The packages include the .NET runtime. The installers are unsigned. You can compare the SHA-256 hash of your download against [SHA256SUMS.txt](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/SHA256SUMS.txt).
+The packages include the .NET runtime. The installers are unsigned. You can compare the SHA-256 hash of your download against [SHA256SUMS.txt](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/SHA256SUMS.txt).
 
 - **Windows multi-select** requires Windows 10 version 2004 (build 19041) or later. For the portable version, extract the entire ZIP and run the top-level `MsgAgentBridge.exe`. Keep `Update.exe` and the `current` folder alongside it.
 - **Launch at sign-in** is off by default on Windows. Enable it in Settings (设置) to start in the system tray. Click the tray icon to open the main window.
@@ -65,16 +65,22 @@ The packages include the .NET runtime. The installers are unsigned. You can comp
 
 | Connection | Examples | Capabilities |
 | --- | --- | --- |
-| Codex | CLI bundled with Codex desktop or a standalone Codex CLI | Choose a conversation by project or working directory and send text and images. MsgAgentBridge requests a read-only sandbox for this turn. |
+| Codex | Codex desktop and a CLI with queue support | Queue text and images even while the conversation is busy. MsgAgentBridge then tries to open the conversation. A queue receipt confirms submission. Check Codex for the result. |
+| WorkBuddy · ACP | WorkBuddy or WorkBuddy AI desktop | Sign in to the desktop app first. The bundled CLI can start or resume local project conversations and send images if supported. |
 | Agent Client Protocol (ACP) | Claude Code, Gemini CLI, Cursor Agent, OpenCode | Install the relevant ACP command or adapter. Listing conversations, resuming sessions, and accepting images depend on the capabilities the client reports. |
 | Manual paste | VS Code, Cursor, Windsurf, Trae, or another client | Copy the task and quoted text, optionally opening the selected project. Paste and send in the target conversation yourself. Images are unsupported in this mode. |
 
-See [AgentCatalog.cs](src/MsgAgentBridge/Routing/Services/AgentCatalog.cs) for client names and launch commands. For example, Cursor Agent can receive a prompt over ACP. Selecting the Cursor editor copies the text and opens the project.
+At startup, the first detected client in [AgentCatalog.cs](src/MsgAgentBridge/Routing/Services/AgentCatalog.cs) is selected. Codex is optional. If no client is detected, the app defaults to copying text.
+
+Cursor Agent can receive a prompt over ACP. Selecting the Cursor editor copies the text and opens the project.
 
 ## Privacy and limits
 
+**Starting with v1.6.14, messages queued in existing Codex conversations run with the permissions of that desktop conversation.** MsgAgentBridge no longer requests a read-only sandbox for each submission. If the conversation allows file writes or commands, forwarded tasks may use those permissions. Check the destination and permissions before sending. MsgAgentBridge still requests a read-only sandbox when creating a new conversation.
+
 - **Import.** With the floating button enabled, the app checks the foreground chat window locally for the multi-select toolbar. Clicking the button can overwrite your clipboard. The app first tries the client’s copy function and the system selection. It can also recognize text in visible, checked messages locally and look up WeCom images by filename in the local cache.
 - **Sending.** The app separates your task from the quoted messages. When you click Send, the selected agent receives the previewed text and images. Its configured cloud service may process the content and retain it in the conversation. Only share material you’re authorized to send. Tools the ACP client already has permission to use may still run.
+- **WorkBuddy.** The app reads project paths, titles and IDs from local session file headers under `.workbuddy` or `.workbuddy-ai`. It omits sessions whose project cannot be verified. During delivery, the bundled CLI starts a temporary password-protected service on loopback. Keep MsgAgentBridge open until the turn finishes. Sign-in state and conversation visibility may differ between desktop and CLI versions.
 - **Limits.** A draft can contain up to 50,000 chat characters and eight images totaling up to 12 MB. Supported file types include `.txt`, `.md`, `.png`, `.jpg`, `.jpeg`, and `.webp`.
 
 ## Troubleshooting
@@ -98,6 +104,7 @@ For custom installations, set the relevant environment variables and fully quit 
 | Variable | Purpose |
 | --- | --- |
 | `MSGAGENTBRIDGE_CODEX` | Absolute path to the Codex executable |
+| `MSGAGENTBRIDGE_WORKBUDDY` | Absolute path to the WorkBuddy desktop executable, such as `D:\Program Files\WorkBuddyAI\WorkBuddyAI.exe`. Requires the bundled CLI and either bundled or system Node.js. |
 | `MSGAGENTBRIDGE_ACP` | Absolute path to a custom ACP client executable |
 | `MSGAGENTBRIDGE_ACP_ARGS` | Arguments for the custom ACP client as a JSON array of strings, such as `["--acp"]` |
 | `MSGBRIDGE_WXWORK_FILES` | WeCom data root. The default location is `WXWork` under Documents. |
@@ -121,7 +128,7 @@ With Python 3 and the Codex CLI installed, run `python tests/loopback.py` to tes
 - [Codex](src/MsgAgentBridge/Codex) and [Acp](src/MsgAgentBridge/Acp) handle projects, conversations, and delivery.
 - [Presentation](src/MsgAgentBridge/Presentation) contains Avalonia windows and view models.
 
-When [reporting a compatibility issue](https://github.com/NaChoFan/MsgAgentBridge/issues), include your operating system, WeChat or WeCom version, display scaling, and steps to reproduce. Use fictional messages and omit real chats, account details, and access tokens.
+When [reporting a compatibility issue](https://github.com/AtomUICommunity/MsgAgentBridge/issues), include your operating system, WeChat or WeCom version, display scaling, and steps to reproduce. Use fictional messages and omit real chats, account details, and access tokens.
 
 ## Acknowledgments
 

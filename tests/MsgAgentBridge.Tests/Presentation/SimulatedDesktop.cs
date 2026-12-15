@@ -6,10 +6,13 @@ using MsgAgentBridge.Routing.Models;
 namespace MsgAgentBridge.Tests.Presentation;
 
 /// <summary>测试桌面仅返回内存数据，无系统剪贴板访问或网络请求。</summary>
-internal class SimulatedDesktop : IAgent, IImporter
+internal sealed class SimulatedDesktop : IAgent, IImporter
 {
     /// <inheritdoc/>
     public string Name { get; init; } = "Codex";
+
+    /// <inheritdoc/>
+    public bool DesktopQueue { get; init; }
 
     /// <summary>实际发起过的粘贴次数，用于核对未触发时没有采集。</summary>
     public int Reads { get; private set; }

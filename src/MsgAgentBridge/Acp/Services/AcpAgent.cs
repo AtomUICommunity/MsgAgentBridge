@@ -18,10 +18,20 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
     public string Name => name;
 
     /// <inheritdoc/>
+    public bool IsAvailable => launch != null;
+
+    /// <summary>客户端没有 session/list 时使用的本地会话索引。每次发送前重新读取，禁止复用界面快照。</summary>
+    internal Func<CancellationToken, IReadOnlyList<(Project Project, Conversation Thread)>>? LocalSessions { get; init; }
+
+    /// <summary>仅对会在握手前打印服务信息的启动方式允许跳过有限行数的非协议文本。</summary>
+    internal bool HasStartupBanner { get; init; }
+
+    /// <inheritdoc/>
     public string Label => launch == null ? $"{Name} · 未检测到" : $"{Name} · ACP";
 
     /// <inheritdoc/>
     public string Notice => launch == null ? $"未找到 {command}，请安装并登录后重启应用。" :
+        HasStartupBanner ? "通过桌面版内置 CLI 发送，临时启动本机服务。请先登录，已授权的工具仍可运行。" :
         "使用该 Agent 的本地权限配置。桥接器拒绝新增授权，不会禁用客户端已经允许的工具。";
 
     /// <summary>启动固定客户端，若用户已选定目录，则将其作为工作目录。</summary>
@@ -37,7 +47,7 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
                 throw new InvalidOperationException("目标目录不可用，请重新选择。");
             start.WorkingDirectory = project.Root;
         }
-        return new AcpConnection(start);
+        return new AcpConnection(start) { HasStartupBanner = HasStartupBanner };
     }
 
     /// <summary>分页枚举元数据，不能相信服务端自动按路径筛选，必须再次核对工作目录。</summary>
@@ -71,6 +81,10 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
     /// <inheritdoc/>
     public async Task<IReadOnlyList<Project>> ProjectsAsync(CancellationToken token)
     {
+        // 客户端已有本地索引时，浏览项目无需启动临时服务或访问网络。
+        if (LocalSessions != null)
+            return LocalSessions(token).Select(s => s.Project).DistinctBy(p => Path.TrimEndingDirectorySeparator(
+                Path.GetFullPath(p.Root)), OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
         using var connection = Connect(null);
         await connection.InitializeAsync(token);
         var projects = new List<Project>();
@@ -86,6 +100,8 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
     /// <inheritdoc/>
     public async Task<IReadOnlyList<Conversation>> ConversationsAsync(Project project, CancellationToken token)
     {
+        if (LocalSessions != null)
+            return LocalSessions(token).Where(s => project.Matches(s.Project.Root)).Select(s => s.Thread).ToArray();
         using var connection = Connect(project);
         await connection.InitializeAsync(token);
         var threads = new List<Conversation>();
@@ -111,10 +127,14 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
         string sessionId;
         if (draft.Target.Id is { } selected)
         {
-            if (!connection.CanList || !connection.CanLoad) throw new InvalidOperationException("该客户端不支持核对并恢复已有会话。");
+            if (!connection.CanLoad || (!connection.CanList && LocalSessions == null))
+                throw new InvalidOperationException("该客户端不支持核对并恢复已有会话。");
             var matches = 0;
-            await foreach (var row in Sessions(connection, draft.Project, token))
-                if (row.GetProperty("sessionId").GetString() == selected) matches++;
+            if (LocalSessions != null)
+                matches = LocalSessions(token).Count(s => s.Thread.Id == selected && draft.Project.Matches(s.Project.Root));
+            else
+                await foreach (var row in Sessions(connection, draft.Project, token))
+                    if (row.GetProperty("sessionId").GetString() == selected) matches++;
             if (matches != 1) throw new InvalidOperationException("无法唯一核对该对话的目录归属，已停止发送。");
             var loaded = await connection.RequestAsync("session/load", new JsonObject { ["sessionId"] = selected, ["cwd"] = cwd, ["mcpServers"] = mcpServers }, token);
             if (loaded.TryGetProperty("sessionId", out var resumed) && resumed.GetString() != selected ||

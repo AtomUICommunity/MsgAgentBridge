@@ -12,6 +12,9 @@ internal sealed class AcpConnection : IDisposable
     private JsonElement capabilities;
     private int serial;
 
+    /// <summary>指定桌面 CLI 在初始化响应之前是否输出服务横幅；普通 ACP 连接严格按 JSON 解析。</summary>
+    internal bool HasStartupBanner { get; init; }
+
     /// <summary>使用安装时确定的绝对路径与固定参数启动进程，绝不执行聊天提供的命令。</summary>
     /// <param name="start">不经过 shell 的适配器启动参数。</param>
     internal AcpConnection(ProcessStartInfo start)
@@ -65,13 +68,21 @@ internal sealed class AcpConnection : IDisposable
     internal async Task<JsonElement> RequestAsync(string method, JsonObject args, CancellationToken token)
     {
         int id = ++serial;
+        int bannerLines = HasStartupBanner && method == "initialize" ? 32 : 0;
         await WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = args }, token);
         while (true)
         {
             var line = await process.StandardOutput.ReadLineAsync(token) ??
                 throw new IOException("ACP 客户端已退出。请检查版本、登录状态和启动参数。");
             if (string.IsNullOrWhiteSpace(line)) continue;
+            // 启动横幅可能含临时服务密码，不记录、不显示，也不跳过损坏的 JSON 对象。
+            if (bannerLines > 0 && !line.AsSpan().TrimStart().StartsWith("{"))
+            {
+                bannerLines--;
+                continue;
+            }
             var packet = JsonElement.Parse(line);
+            bannerLines = 0;
             if (!packet.TryGetProperty("id", out var key)) continue;
             if (packet.TryGetProperty("method", out var callback))
             {

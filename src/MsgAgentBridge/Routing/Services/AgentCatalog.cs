@@ -3,6 +3,7 @@ using System.Text.Json;
 using MsgAgentBridge.Acp.Services;
 using MsgAgentBridge.Codex.Services;
 using MsgAgentBridge.Routing.Contracts;
+using MsgAgentBridge.WorkBuddy.Services;
 
 namespace MsgAgentBridge.Routing.Services;
 
@@ -16,8 +17,7 @@ internal static class AgentCatalog
     /// <returns>已发现的入口在前，未安装的适配器在后。</returns>
     internal static IReadOnlyList<IAgent> Create(Func<string, Task> copy)
     {
-        var available = new List<IAgent> { new CodexAgent() };
-        var missing = new List<IAgent>();
+        var agents = new List<IAgent> { new CodexAgent(), WorkBuddyClient.Discover(Home, Binary("node")) };
         (string Name, string Command, string Arguments, string? Package)[] profiles =
         [
             ("Claude Code", "claude-agent-acp", "", "@agentclientprotocol/claude-agent-acp"),
@@ -46,14 +46,13 @@ internal static class AgentCatalog
                 launch = Resolve("claude-agent-acp", "@zed-industries/claude-agent-acp", "");
             if (profile.Command == "qoder" && launch == null) launch = Resolve("qodercli", null, "--acp");
             if (profile.Command == "cursor-agent" && launch == null) launch = Resolve("agent", null, "acp");
-            var agent = new AcpAgent(profile.Name, launch, profile.Command);
-            (launch == null ? missing : available).Add(agent);
+            agents.Add(new AcpAgent(profile.Name, launch, profile.Command));
         }
         // 自定义入口只接受用户环境变量指定的绝对路径。参数用 JSON 数组，禁止经 shell 展开。
         var custom = Environment.GetEnvironmentVariable("MSGAGENTBRIDGE_ACP");
         if (!string.IsNullOrWhiteSpace(custom) && Path.IsPathFullyQualified(custom) && File.Exists(custom))
         {
-            available.Add(new AcpAgent("自定义 ACP", () =>
+            agents.Add(new AcpAgent("自定义 ACP", () =>
             {
                 var start = new ProcessStartInfo(custom);
                 var options = Environment.GetEnvironmentVariable("MSGAGENTBRIDGE_ACP_ARGS") ?? "[]";
@@ -64,10 +63,11 @@ internal static class AgentCatalog
         }
         foreach (var (label, file) in new[] { ("Cursor","cursor"), ("VS Code","code"), ("Windsurf","windsurf"), ("Trae","trae") })
         {
-            if (Editor(label, file) is { } path) available.Add(new EditorHandoff(label, path, copy));
+            if (Editor(label, file) is { } path) agents.Add(new EditorHandoff(label, path, copy));
         }
-        available.Add(new EditorHandoff("其他客户端", null, copy));
-        return [.. available, .. missing];
+        agents.Add(new EditorHandoff("其他客户端", null, copy));
+        // 稳定排序保留已安装客户端的优先级。仅复制入口始终可用，排在所有未检测到的客户端之前。
+        return agents.OrderByDescending(agent => agent.IsAvailable).ToArray();
     }
 
     /// <summary>仅搜索绝对安装路径，不把工作目录下的同名文件当作全局客户端。</summary>

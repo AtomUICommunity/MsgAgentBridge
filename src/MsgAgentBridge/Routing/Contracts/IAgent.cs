@@ -11,8 +11,14 @@ public interface IAgent
     /// <summary>下拉列表中同时显示接入方式，避免把手动交接误认为直发。</summary>
     string Label => Name;
 
+    /// <summary>本地入口是否可用。只判断安装情况，登录和协议能力在使用时核对。</summary>
+    bool IsAvailable => true;
+
     /// <summary>当前适配器是否只能将任务复制到系统剪贴板。</summary>
     bool Manual => false;
+
+    /// <summary>成功表示服务端已确认入队，需要立即定位到桌面端，由桌面端持有并执行任务。</summary>
+    bool DesktopQueue => false;
 
     /// <summary>协议投递和编辑器交接必须选择本地根；通用复制由用户在外部选择。</summary>
     bool RequiresProject => true;
@@ -31,7 +37,7 @@ public interface IAgent
     /// <returns>已有对话，不包含新建选项。</returns>
     Task<IReadOnlyList<Conversation>> ConversationsAsync(Project project, CancellationToken token);
 
-    /// <summary>校验归属并发送，只有服务端明确完成才成功，异常后不得自动重试。</summary>
+    /// <summary>校验归属并发送，按客户端能力确认入队或完成，异常后不得自动重试。</summary>
     /// <param name="draft">用户已确认的内容与去向。</param>
     /// <param name="token">取消等待；不保证已提交的轮次被撤销。</param>
     /// <returns>最终线程标识。</returns>

@@ -244,46 +244,44 @@ public sealed class ConfirmationTests
         Assert.Empty(desktop.Pending);
     }
 
-    /// <summary>接收即解锁，无需等待模型输出或列表刷新。旧轮次的失败不覆盖最新回执与正在编辑的内容。</summary>
-    [Fact]
-    public async Task AcceptedTurnsReleaseEditorAndKeepNewerDraft()
+    /// <summary>验证新建及已有对话仅打开一次精确目标。即使系统打开失败，也不能重发已入队的图文。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task QueueOpensExactlyOneDesktopThread(bool opens)
     {
-        var desktop = new DelayedDesktop();
-        using var vm = new MainViewModel([desktop], desktop);
+        var id = Guid.NewGuid().ToString();
+        var desktop = new SimulatedDesktop { DesktopQueue = true, Reply = Task.FromResult(id) };
+        var links = new List<Uri>();
+        using var vm = new MainViewModel([desktop], desktop, uri =>
+        {
+            links.Add(uri);
+            return opens ? Task.FromResult(true) : throw new IOException("未注册链接");
+        });
         await vm.RefreshCommand.ExecuteAsync(null);
         vm.SelectedProject = vm.Projects[0];
         await Ready(vm);
         vm.SelectedConversation = vm.Conversations[0];
-        vm.Quote = "第一条";
-        await vm.SendCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
+        vm.Quote = "这是模拟引用，禁止放入链接";
+        await vm.SendCommand.ExecuteAsync(null);
         Assert.False(vm.Busy);
         Assert.False(vm.Loading);
-        Assert.Contains("已接收", vm.Receipt);
+        Assert.Contains("已入队", vm.Receipt);
+        Assert.DoesNotContain("已完成", vm.Receipt);
+        Assert.Contains(opens ? "继续对话" : "勿重复发送", vm.Status);
         Assert.Empty(vm.Quote);
-        var first = vm.ReceiptLink;
-        Assert.NotNull(first);
         Assert.Null(vm.SelectedConversation);
+        var expected = new Uri($"codex://threads/{id}");
+        Assert.Equal(expected, Assert.Single(links));
+        Assert.Equal(expected, vm.ReceiptLink);
+        Assert.Null(Assert.Single(desktop.Pending).Target.Id);
 
-        vm.SelectedConversation = vm.Conversations[0];
-        vm.Quote = "第二条";
-        await vm.SendCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
-        var second = vm.ReceiptLink;
-        Assert.NotEqual(first, second);
-        Assert.Equal(2, desktop.Pending.Count);
-        Assert.Contains("2 个任务", vm.BackgroundHint);
-        vm.Quote = "第三条草稿";
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        desktop.Turns[1].SetResult();
-        while (!vm.Receipt.Contains("已完成") || vm.BackgroundHint?.StartsWith('1') != true)
-            await Task.Delay(10, timeout.Token);
-        desktop.Turns[0].SetException(new IOException("模拟失败"));
-        while (vm.BackgroundHint != null) await Task.Delay(10, timeout.Token);
-        Assert.Contains(first.Segments.Last(), vm.BackgroundFailure);
-        Assert.Equal(second, vm.ReceiptLink);
-        Assert.Contains("已完成", vm.Receipt);
-        Assert.Equal("第三条草稿", vm.Quote);
-        vm.DismissFailureCommand.Execute(null);
-        Assert.Null(vm.BackgroundFailure);
+        vm.SelectedConversation = vm.Conversations.Single(c => c.Id == id);
+        vm.Quote = "追加模拟任务";
+        await vm.SendCommand.ExecuteAsync(null);
+        Assert.Equal(id, desktop.Pending[1].Target.Id);
+        Assert.Equal(2, links.Count);
+        Assert.Equal(expected, links[1]);
     }
 
     /// <summary>断线后保存原有草稿，不能自动重试或显示成功。</summary>

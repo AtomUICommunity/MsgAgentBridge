@@ -63,27 +63,29 @@ public sealed class CodexTests
         var project = Assert.Single(await agent.ProjectsAsync(token));
         var image = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
         var draft = new Forward(project, new("新建"), "模拟消息 A / bridge-fixture-A", "总结", [image]);
-        using var submitting = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var first = await agent.SubmitAsync(draft, submitting.Token, token).WaitAsync(TimeSpan.FromSeconds(20));
-        submitting.Cancel();
-        var id = first.ThreadId;
-        try
+        var id = await agent.SendAsync(draft, token);
+        using (var desktop = await ResumeQueuedAsync(id, 2, token))
         {
-            Assert.False(first.Completion.IsCompleted);
-            var busy = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                agent.SubmitAsync(draft with { Target = new("处理中", id) }, token, token));
-            Assert.Contains("仍在处理", busy.Message);
-            Assert.False(first.Completion.IsCompleted);
+            // 模拟桌面端执行尚未结束时，从独立连接继续入队，不能恢复或抢占活动会话。
+            try
+            {
+                await WaitForTurnsAsync(desktop, id, 1, "inProgress", token);
+                var existing = Assert.Single(await agent.ConversationsAsync(project, token));
+                Assert.Equal(id, existing.Id);
+                var next = draft with { Target = existing, Quote = "模拟消息 B / bridge-fixture-B", Images = [] };
+                Assert.Equal(id, await agent.SendAsync(next, token));
+            }
+            finally { File.WriteAllText(Path.Combine(home, "allow-answer"), "ok"); }
+            await WaitForTurnsAsync(desktop, id, 2, "completed", token);
         }
-        finally { File.WriteAllText(Path.Combine(home, "allow-answer"), "ok"); }
-        await first.Completion.WaitAsync(token);
         var thread = Assert.Single(await agent.ConversationsAsync(project, token));
         Assert.Equal(id, thread.Id);
-        Assert.Equal(id, await agent.SendAsync(draft with { Target = thread, Quote = "模拟消息 B / bridge-fixture-B", Images = [] }, token));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             agent.SendAsync(draft with { Project = project with { Id = null }, Target = thread }, token));
         var legacy = new Project("Mock", root);
         var older = await agent.SendAsync(draft with { Project = legacy, Quote = "bridge-legacy", Images = [] }, token);
+        using (var desktop = await ResumeQueuedAsync(older, 1, token))
+            await WaitForTurnsAsync(desktop, older, 1, "completed", token);
         Assert.Equal(older, Assert.Single(await agent.ConversationsAsync(legacy, token)).Id);
         var mixed = await agent.ConversationsAsync(project, token);
         Assert.Equal(2, mixed.Count);
@@ -91,12 +93,47 @@ public sealed class CodexTests
         var legacyTarget = Assert.Single(mixed, item => item.Id == older && item.DirectoryOnly);
         Assert.Single(await agent.ProjectsAsync(token));
         Assert.Equal(older, await agent.SendAsync(draft with { Target = legacyTarget, Quote = "bridge-resume-legacy", Images = [] }, token));
+        using (var desktop = await ResumeQueuedAsync(older, 1, token))
+            await WaitForTurnsAsync(desktop, older, 2, "completed", token);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             agent.SendAsync(draft with { Target = new("模拟", older) }, token));
-        // 模拟模型拒绝后，turn/start 即便已受理也绝不能显示为已完成。
-        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            agent.SendAsync(draft with { Target = thread, Quote = "bridge-simulated-failure", Images = [] }, token));
-        Assert.Contains(id, rejected.Message);
-        Assert.Contains("failed", rejected.Message);
+        // 入队成功后即使模型拒绝，结果也归桌面端展示，绝不自动重发。
+        Assert.Equal(id, await agent.SendAsync(draft with { Target = thread, Quote = "bridge-simulated-failure", Images = [] }, token));
+        using (var desktop = await ResumeQueuedAsync(id, 1, token))
+            await WaitForTurnsAsync(desktop, id, 3, "failed", token);
+    }
+
+    /// <summary>在完全独立的模拟桌面连接中确认原队列仍在，恢复目标对话，由真实的 Codex 自动消费。</summary>
+    private static async Task<AppServer> ResumeQueuedAsync(string id, int inputs, CancellationToken token)
+    {
+        var desktop = new AppServer();
+        try
+        {
+            await desktop.ConnectAsync(token);
+            var queued = await desktop.CallAsync("thread/queue/list", new JsonObject { ["threadId"] = id }, token);
+            var message = Assert.Single(queued.GetProperty("data").EnumerateArray());
+            Assert.Equal(inputs, message.GetProperty("input").GetArrayLength());
+            var result = await desktop.CallAsync("thread/resume", new JsonObject { ["threadId"] = id, ["excludeTurns"] = true }, token);
+            Assert.Equal(id, result.GetProperty("thread").GetProperty("id").GetString());
+            return desktop;
+        }
+        catch { desktop.Dispose(); throw; }
+    }
+
+    /// <summary>仅对隔离的模拟线程检查轮次状态，不访问真实用户的历史记录。</summary>
+    private static async Task WaitForTurnsAsync(AppServer desktop, string id, int count, string expected, CancellationToken token)
+    {
+        for (int i = 0; i < 100; i++)
+        {
+            var result = await desktop.CallAsync("thread/read", new JsonObject { ["threadId"] = id, ["includeTurns"] = true }, token);
+            var turns = result.GetProperty("thread").GetProperty("turns");
+            if (turns.GetArrayLength() == count && turns[count - 1].GetProperty("status").GetString() == expected)
+            {
+                if (count == 2) Assert.Equal("completed", turns[0].GetProperty("status").GetString());
+                return;
+            }
+            await Task.Delay(150, token);
+        }
+        Assert.Fail($"模拟桌面未达到第 {count} 轮 {expected} 状态。");
     }
 }

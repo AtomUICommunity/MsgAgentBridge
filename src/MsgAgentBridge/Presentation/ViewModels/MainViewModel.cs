@@ -13,6 +13,7 @@ namespace MsgAgentBridge.Presentation.ViewModels;
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly IImporter importer;
+    private readonly Func<Uri, Task<bool>>? openThread;
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? query;
     private IAgent? selectedAgent;
@@ -26,13 +27,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool CanMinimizeToTray => OperatingSystem.IsWindows();
 
     /// <summary>注册候选客户端和由视图层提供的显式导入能力，初始化时不读剪贴板。</summary>
-    /// <param name="agents">已安装的适配器，首项为默认客户端。</param>
+    /// <param name="agents">按优先级排列的候选客户端，默认选择第一个检测到的入口。</param>
     /// <param name="importer">用户触发的系统输入接口。</param>
-    public MainViewModel(IReadOnlyList<IAgent> agents, IImporter importer)
+    /// <param name="openThread">只打开已核实入队的对话标识，链接不包含原文或图片。</param>
+    public MainViewModel(IReadOnlyList<IAgent> agents, IImporter importer, Func<Uri, Task<bool>>? openThread = null)
     {
         Agents = agents;
         this.importer = importer;
-        selectedAgent = agents.First();
+        this.openThread = openThread;
+        selectedAgent = agents.FirstOrDefault(agent => agent.IsAvailable);
     }
 
     /// <summary>可供选择的本地 Agent，发送期间禁止切换。</summary>
@@ -49,7 +52,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(AgentHint));
                 OnPropertyChanged(nameof(SendLabel));
                 OnPropertyChanged(nameof(NeedsThread));
-                latestSubmission = null;
+
                 Receipt = "";
                 ReceiptLink = null;
                 _ = LoadAsync(null);
@@ -94,10 +97,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool floating = OperatingSystem.IsWindows();
     [ObservableProperty] private string receipt = "";
     [ObservableProperty] private Uri? receiptLink;
-    [ObservableProperty] private string? backgroundHint;
-    [ObservableProperty] private string? backgroundFailure;
-    private int pendingTurns;
-    private Submission? latestSubmission;
 
     /// <summary>刷新当前客户端的项目列表，避免沿用旧的投递目标。</summary>
     [RelayCommand]
@@ -160,7 +159,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static string Describe(Exception error) => error switch
     {
         OperationCanceledException => "操作已取消或超时，请刷新后核对。",
-        System.Text.Json.JsonException or KeyNotFoundException => "Codex 响应不兼容，请检查 CLI 版本。",
+        System.Text.Json.JsonException or KeyNotFoundException => "客户端响应不兼容，请检查 CLI 版本。",
         _ => error.Message
     };
 
@@ -384,13 +383,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var target = agent.Manual ? new Conversation("在目标客户端手动选择对话") : SelectedConversation!;
         var draft = new Forward(project, target, Quote, Instruction, Pictures.Select(p => p.Bytes).ToArray());
         Busy = true;
-        latestSubmission = null;
-        Status = agent.Manual ? "正在复制文本…" : agent is ISubmissionAgent
+
+        Status = agent.Manual ? "正在复制文本…" : agent.DesktopQueue
             ? $"正在核对目标并提交给 {agent.Name}…" : $"等待 {agent.Name} 完成，请保持程序运行…";
         Receipt = "";
         ReceiptLink = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        timeout.CancelAfter(agent is ISubmissionAgent ? TimeSpan.FromSeconds(45) : TimeSpan.FromMinutes(10));
+        timeout.CancelAfter(agent.DesktopQueue ? TimeSpan.FromSeconds(45) : TimeSpan.FromMinutes(10));
         try
         {
             if (agent.Manual)
@@ -399,24 +398,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Status = await agent.SendAsync(draft, timeout.Token);
                 return;
             }
-            if (agent is ISubmissionAgent direct)
+            var id = await Task.Run(() => agent.SendAsync(draft, timeout.Token));
+            if (agent.DesktopQueue)
             {
-                var application = lifetime.Token;
-                var submission = await Task.Run(() => direct.SubmitAsync(draft, timeout.Token, application));
-                latestSubmission = submission;
-                _ = ObserveAsync(submission, agent.Name, application);
-                if (application.IsCancellationRequested) return;
+                // 入队已确认。打开失败也不能再发同一批内容，保留直达原对话的链接供用户重试。
                 Clear();
                 SelectedConversation = null;
-                // 原地补充已核实的新对话。重新拉取项目列表会再次锁住发送入口。
                 if (target.Id == null && SelectedAgent == agent && SelectedProject == project &&
-                    Conversations.All(item => item.Id != submission.ThreadId))
-                    Conversations = [.. Conversations.Take(1), new("刚刚新建", submission.ThreadId), .. Conversations.Skip(1)];
-                if (agent.Name == "Codex" && Guid.TryParseExact(submission.ThreadId, "D", out var thread))
-                    ReceiptLink = new Uri($"codex://threads/{thread:D}");
+                    Conversations.All(item => item.Id != id))
+                    Conversations = [.. Conversations.Take(1), new("刚刚新建", id), .. Conversations.Skip(1)];
+                Receipt = $"已入队   {id}";
+                Status = "已入队，正在打开 Codex…";
+                if (!Guid.TryParseExact(id, "D", out var thread))
+                {
+                    Status = "已入队，无法打开目标。请在 Codex 核对，勿重复发送。";
+                    return;
+                }
+                ReceiptLink = new Uri($"codex://threads/{thread:D}");
+                bool opened = false;
+                try
+                {
+                    if (openThread != null)
+                        opened = await openThread(ReceiptLink).WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (Exception) { /* 已经入队，只允许重试定位。 */ }
+                Status = opened ? "已入队，请在 Codex 中查看或继续对话。" : "已入队，请点「打开对话」重试打开，勿重复发送。";
                 return;
             }
-            var id = await Task.Run(() => agent.SendAsync(draft, timeout.Token));
             Receipt = $"最近完成的对话   {id}";
             // 仅在已收到完成回执后提供客户端定位链接，不在 URI 中携带聊天资料。
             if (agent.Name == "Codex" && Guid.TryParseExact(id, "D", out var parsed))
@@ -427,53 +435,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception e) { Status = Describe(e); }
         finally { Busy = false; }
     }
-
-    /// <summary>接收后立即归还编辑器，终态仅更新对应回执，避免较慢的旧任务覆盖新草稿或新对话。</summary>
-    /// <param name="submission">已核对对话的本次回执。</param>
-    /// <param name="name">本次客户端的显示名称。</param>
-    /// <param name="application">退出应用后不再回写界面。</param>
-    private async Task ObserveAsync(Submission submission, string name, CancellationToken application)
-    {
-        var accepted = $"{name} 已接收，可继续转发。";
-        var id = submission.ThreadId;
-        Status = accepted;
-        Receipt = $"已接收   {id}";
-        pendingTurns++;
-        UpdateBackgroundHint();
-        try
-        {
-            await submission.Completion;
-            if (!application.IsCancellationRequested && ReferenceEquals(latestSubmission, submission))
-            {
-                Receipt = $"已完成   {id}";
-                if (Status == accepted) Status = $"{name} 已完成。";
-            }
-        }
-        catch (Exception)
-        {
-            if (application.IsCancellationRequested) return;
-            // 只展示对话标识，不泄露响应内容，也不自动恢复并重发已接收的消息。
-            BackgroundFailure = $"{name} 已接收但未确认完成，请核对对话 {id}。";
-            if (ReferenceEquals(latestSubmission, submission))
-            {
-                Receipt = $"待核对   {id}";
-                if (Status == accepted) Status = "请打开对话查看结果，避免重复发送。";
-            }
-        }
-        finally
-        {
-            pendingTurns--;
-            if (!application.IsCancellationRequested) UpdateBackgroundHint();
-        }
-    }
-
-    /// <summary>后台处理时可以继续转发，完全退出程序会关闭本地连接。</summary>
-    private void UpdateBackgroundHint() => BackgroundHint = pendingTurns == 0
-        ? null : $"{pendingTurns} 个任务在后台处理，请保持程序运行。";
-
-    /// <summary>关闭最近一次失败提示，不影响其他任务或草稿。</summary>
-    [RelayCommand]
-    private void DismissFailure() => BackgroundFailure = null;
 
     /// <summary>退出应用时取消等待中的列表和投递，清理临时图像。</summary>
     public void Dispose()

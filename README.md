@@ -9,11 +9,11 @@
 <p align="center"><strong>把微信、企业微信里沟通需求的聊天记录，直接转发给 AI。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/NaChoFan/MsgAgentBridge/releases/latest">下载最新版</a> ·
+  <a href="https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest">下载最新版</a> ·
   <a href="#使用示例">使用示例</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#支持的客户端">支持的客户端</a> ·
-  <a href="https://github.com/NaChoFan/MsgAgentBridge/issues">反馈问题</a> ·
+  <a href="https://github.com/AtomUICommunity/MsgAgentBridge/issues">反馈问题</a> ·
   <a href="#开源致谢">开源致谢</a> ·
   <a href="LICENSE">MIT</a>
 </p>
@@ -41,12 +41,12 @@
 
 | 平台 | 下载最新版 | 使用方式 |
 | --- | --- | --- |
-| Windows x64 | [安装版](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-win-x64-Setup.exe) · [便携版](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-win-x64-Portable.zip) | 支持微信和企业微信多选导入、粘贴、文件导入 |
-| macOS Apple Silicon | [安装包](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-arm64-Setup.pkg) · [便携版](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-arm64-Portable.zip) | 粘贴或导入文件 |
-| macOS Intel | [安装包](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-x64-Setup.pkg) · [便携版](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-x64-Portable.zip) | 粘贴或导入文件 |
-| Linux x64 | [AppImage](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/MsgAgentBridge-linux-x64.AppImage) | 添加执行权限后运行，粘贴或导入文件 |
+| Windows x64 | [安装版](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-win-x64-Setup.exe) · [便携版](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-win-x64-Portable.zip) | 支持微信和企业微信多选导入、粘贴、文件导入 |
+| macOS Apple Silicon | [安装包](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-arm64-Setup.pkg) · [便携版](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-arm64-Portable.zip) | 粘贴或导入文件 |
+| macOS Intel | [安装包](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-x64-Setup.pkg) · [便携版](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-osx-x64-Portable.zip) | 粘贴或导入文件 |
+| Linux x64 | [AppImage](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/MsgAgentBridge-linux-x64.AppImage) | 添加执行权限后运行，粘贴或导入文件 |
 
-发布包自带 .NET 运行时。当前安装包未签名，可对照 [SHA256SUMS.txt](https://github.com/NaChoFan/MsgAgentBridge/releases/latest/download/SHA256SUMS.txt) 核对下载文件。
+发布包自带 .NET 运行时。当前安装包未签名，可对照 [SHA256SUMS.txt](https://github.com/AtomUICommunity/MsgAgentBridge/releases/latest/download/SHA256SUMS.txt) 核对下载文件。
 
 - **Windows 多选导入**需要 Windows 10 版本 2004（内部版本 19041）或更高版本。便携版请完整解压，运行顶层的 `MsgAgentBridge.exe`，保留同目录的 `Update.exe` 和 `current` 文件夹。
 - **Windows 开机启动**默认关闭，可在右上角「设置」里开启。登录后程序会在托盘运行，点击托盘图标即可打开主窗口。
@@ -61,9 +61,12 @@
 
 ## 支持的客户端
 
+启动时默认选中列表中第一个检测到的客户端。没装 Codex 也能直接使用 WorkBuddy 等客户端。如果都没检测到，默认选择「其他客户端 · 仅复制文本」。
+
 | 方式 | 示例 | 能做什么 |
 | --- | --- | --- |
-| Codex | Codex 桌面版附带的 CLI 或独立 CLI | 按项目或工作目录选择对话，发送文字和图片。桥接器为本次请求指定只读沙箱。 |
+| Codex | Codex 桌面版及支持队列的 CLI | 将图文加入目标对话队列，随后尝试打开桌面端。对话忙碌时也可以排队。「已入队」表示提交成功，执行结果请在 Codex 中查看。 |
+| WorkBuddy · ACP | WorkBuddy、WorkBuddy AI 桌面版 | 通过内置 CLI 新建或恢复本地项目对话，支持按客户端能力发送图片。请先启动桌面版并登录。 |
 | Agent Client Protocol（ACP） | Claude Code、Gemini CLI、Cursor Agent、OpenCode 等 | 需要安装对应的 ACP 命令或适配器。能否列出、恢复对话及接收图片取决于客户端声明的能力。 |
 | 手动粘贴 | VS Code、Cursor、Windsurf、Trae 及其他客户端 | 只复制任务和引用文本，可打开选定的项目。需要自行在目标对话中粘贴并发送。 |
 
@@ -71,8 +74,11 @@
 
 ## 使用边界与隐私
 
+**从 v1.6.14 起，发往 Codex 已有对话的消息按桌面端该对话的权限执行，桥接器不再为每次发送强制指定只读沙箱。** 如果该对话允许写入文件或运行命令，转发的任务也可能使用这些权限。发送前请核对目标和权限。新建对话时，桥接器仍请求只读沙箱。
+
 - **导入范围。** Windows 悬浮按钮开启时，程序会在本机检测前台聊天窗口的多选工具栏。点击后优先使用客户端复制或系统选区，可能覆盖剪贴板。必要时会对可见的勾选消息做本机文字识别，也会按文件名查找企业微信缓存中的图片。
 - **发送范围。** 任务和聊天引用会分开组织。点击「发送」后，预览中的图文会交给所选 Agent，可能由其配置的云端服务处理并保存在对话中。请只发送有权分享的内容。ACP 客户端已获准使用的工具仍可能生效。
+- **WorkBuddy。** 从本机 `.workbuddy` 或 `.workbuddy-ai` 的项目会话文件头提取目录、标题和会话 ID，无法核对归属的对话不显示。发送时内置 CLI 会临时启动仅监听本机回环地址的密码保护服务。请保持中间商运行至本轮结束。桌面版和 CLI 的登录状态、对话可见性可能因版本而异。
 - **容量限制。** 每次最多 50,000 个聊天字符、8 张图片，图片合计不超过 12 MB。可导入 `.txt`、`.md`、`.png`、`.jpg`、`.jpeg` 和 `.webp` 文件。
 
 ## 常见问题
@@ -96,6 +102,7 @@
 | 变量 | 用途 |
 | --- | --- |
 | `MSGAGENTBRIDGE_CODEX` | Codex 可执行文件的绝对路径 |
+| `MSGAGENTBRIDGE_WORKBUDDY` | WorkBuddy 桌面主程序的绝对路径，如 `D:\Program Files\WorkBuddyAI\WorkBuddyAI.exe`。需要内置 CLI 和随附或系统安装的 Node.js。 |
 | `MSGAGENTBRIDGE_ACP` | 自定义 ACP 客户端可执行文件的绝对路径 |
 | `MSGAGENTBRIDGE_ACP_ARGS` | 自定义 ACP 启动参数，使用 JSON 字符串数组，如 `["--acp"]` |
 | `MSGBRIDGE_WXWORK_FILES` | 企业微信数据根目录，默认查找「文档」下的 `WXWork` |
@@ -119,7 +126,7 @@ dotnet run --project src/MsgAgentBridge
 - [Codex](src/MsgAgentBridge/Codex) 和 [Acp](src/MsgAgentBridge/Acp) 负责项目、对话和消息投递。
 - [Presentation](src/MsgAgentBridge/Presentation) 包含 Avalonia 窗口和视图模型。
 
-欢迎通过 [Issues](https://github.com/NaChoFan/MsgAgentBridge/issues) 反馈兼容性问题。请附操作系统、微信或企业微信版本、显示缩放比例和复现步骤。请用虚构消息复现，避免上传真实聊天、账号信息或访问令牌。
+欢迎通过 [Issues](https://github.com/AtomUICommunity/MsgAgentBridge/issues) 反馈兼容性问题。请附操作系统、微信或企业微信版本、显示缩放比例和复现步骤。请用虚构消息复现，避免上传真实聊天、账号信息或访问令牌。
 
 ## 开源致谢
 

@@ -6,6 +6,22 @@ namespace MsgAgentBridge.Codex.Transport;
 /// <summary>从桌面客户端安装记录和用户明确配置的路径发现 CLI，不依赖启动终端追加的 PATH。</summary>
 internal static class CodexExecutable
 {
+    /// <summary>复用实际启动时的路径规则做安装检测，缺失或配置无效时仍允许选择其他客户端。</summary>
+    /// <returns>找到 CLI 文件时为真，不启动进程或检查账号。</returns>
+    internal static bool IsInstalled()
+    {
+        try
+        {
+            _ = Resolve();
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            // 保留手动选择入口，实际使用时由 Resolve 提供具体的路径错误。
+            return false;
+        }
+    }
+
     /// <summary>优先使用明确指定的二进制，其次使用桌面版附带的 CLI，最后查找常规安装。</summary>
     /// <returns>当前用户可执行的 Codex 绝对路径。</returns>
     /// <exception cref="InvalidOperationException">指定文件不存在，或无法定位 CLI。</exception>

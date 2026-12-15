@@ -19,6 +19,9 @@ for message in sys.stdin:
         assert args["protocolVersion"] == 1 and args["clientCapabilities"] == {}
         caps = {} if mode == "basic" else {"loadSession": True, "promptCapabilities": {"image": True},
                                            "sessionCapabilities": {"list": {}}}
+        if mode == "workbuddy":
+            print("  WorkBuddy HTTP Server", flush=True)
+            del caps["sessionCapabilities"]
         result = {"protocolVersion": 1, "agentCapabilities": caps}
     elif method == "session/list":
         assert mode != "basic"

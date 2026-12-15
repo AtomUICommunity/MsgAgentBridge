@@ -5,11 +5,10 @@ using System.Text.Json.Nodes;
 
 namespace MsgAgentBridge.Codex.Transport;
 
-/// <summary>一次操作独享一个 stdio 会话。串行请求，同时缓冲先于响应到达的完成事件。</summary>
+/// <summary>一次操作独享一个 stdio 会话。只接收串行请求的响应，不持有执行中的任务。</summary>
 internal sealed class AppServer : IDisposable
 {
     private readonly Process process;
-    private readonly List<JsonElement> completions = [];
     private int serial;
 
     /// <summary>启动本地可执行文件，参数恒定。聊天、项目路径都不经命令行或 shell。</summary>
@@ -75,10 +74,7 @@ internal sealed class AppServer : IDisposable
                     ["error"] = new JsonObject { ["code"] = -32601, ["message"] = "Interactive requests disabled" }
                 }, token);
             }
-            else if (method.GetString() == "turn/completed")
-                completions.Add(message.GetProperty("params"));
-            // 忽略流式输出，既不渲染也不持久化对话响应。
-            if (method.GetString() == "turn/completed") return message;
+            // 流式通知由桌面端处理，不缓存对话内容。
         }
     }
 
@@ -102,33 +98,17 @@ internal sealed class AppServer : IDisposable
         }
     }
 
-    /// <summary>只有完全相同的线程和轮次才结束等待，避免错误地报告投递成功。</summary>
-    /// <param name="thread">已校验的目标线程。</param>
-    /// <param name="turn">turn/start 返回的轮次。</param>
-    /// <param name="token">取消等待，不进行重发。</param>
-    /// <returns>completed、failed 或 interrupted 等终态。</returns>
-    internal async Task<string> WaitAsync(string thread, string turn, CancellationToken token)
-    {
-        while (true)
-        {
-            foreach (var item in completions)
-            {
-                var result = item.GetProperty("turn");
-                if (item.GetProperty("threadId").GetString() == thread && result.GetProperty("id").GetString() == turn)
-                    return result.GetProperty("status").GetString()!;
-            }
-            completions.Clear();
-            await ReadAsync(token);
-        }
-    }
-
     /// <summary>先以输入结束通知服务端清理，再回收本次创建的子进程。</summary>
     public void Dispose()
     {
         try
         {
             process.StandardInput.Close();
-            if (!process.WaitForExit(1000)) process.Kill(true);
+            if (!process.WaitForExit(1000))
+            {
+                process.Kill(true);
+                if (!process.WaitForExit(3000)) throw new IOException("Codex 临时服务未能退出，请先核对对话。");
+            }
         }
         catch (InvalidOperationException) { /* 服务端可能先行退出。 */ }
         finally { process.Dispose(); }

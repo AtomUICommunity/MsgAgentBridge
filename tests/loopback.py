@@ -17,7 +17,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         requests.append(body)
         number = str(len(requests))
-        # 首次请求不返回回答，直到测试确认已收到回执、提交令牌已取消且同对话防重发有效。
+        # 首轮暂不响应，验证桌面持有任务期间仍能向同一会话入队。
         if len(requests) == 1:
             deadline = time.monotonic() + 35
             while not Path(home, "allow-answer").exists():
@@ -71,4 +71,4 @@ stream_max_retries = 0
     assert b"bridge-legacy" in requests[2] and b"bridge-fixture-A" not in requests[2]
     assert b"bridge-resume-legacy" in requests[3] and b"bridge-fixture-A" not in requests[3]
     assert b"bridge-simulated-failure" in requests[4]
-    print("Early acceptance, busy thread, new, resumed, isolated directory, image and rejected turns verified against loopback.")
+    print("Desktop queue, busy thread, new, resumed, isolated directory, image and rejected turns verified against loopback.")

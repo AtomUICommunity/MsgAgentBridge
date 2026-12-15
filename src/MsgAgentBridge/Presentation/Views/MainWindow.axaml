@@ -202,11 +202,6 @@
             </StackPanel>
           </ScrollViewer>
           <StackPanel Grid.Row="1" Spacing="8" IsEnabled="{Binding !Busy}">
-            <TextBlock Classes="hint" Text="{Binding BackgroundHint}" IsVisible="{Binding BackgroundHint, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding BackgroundFailure, Converter={x:Static ObjectConverters.IsNotNull}}">
-              <TextBlock Text="{Binding BackgroundFailure}" TextWrapping="Wrap" Foreground="#AA4516" FontSize="13"/>
-              <Button Grid.Column="1" Content="知道了" Command="{Binding DismissFailureCommand}"/>
-            </Grid>
             <ProgressBar IsVisible="{Binding Busy}" IsIndeterminate="True" Height="3"/>
             <ui:Button x:Name="SendButton" Content="{Binding SendLabel}" ButtonType="Primary" Height="44" HorizontalAlignment="Stretch"
                        Command="{Binding SendCommand}" IsEnabled="{Binding !Loading}"/>
