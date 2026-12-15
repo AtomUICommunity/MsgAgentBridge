@@ -8,8 +8,11 @@ using MsgAgentBridge.Routing.Models;
 namespace MsgAgentBridge.Codex.Services;
 
 /// <summary>通过本机 Codex 的同一账号及存储投递，永远不通过窗口标题、焦点或模拟回车选目标。</summary>
-public sealed class CodexAgent : IAgent
+public sealed class CodexAgent : ISubmissionAgent
 {
+    // 不同 app-server 进程可能看不到彼此的活动轮次，额外保护本实例正在处理的对话。
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> active = new();
+
     /// <inheritdoc/>
     public string Name => "Codex";
 
@@ -140,7 +143,7 @@ public sealed class CodexAgent : IAgent
         if (!Belongs(row, draft.Project, draft.Target.Id))
             throw new InvalidOperationException("对话或项目归属已改变，请重新选择。");
         if (row.GetProperty("status").GetProperty("type").GetString() is not ("idle" or "notLoaded"))
-            throw new InvalidOperationException("会话正在处理任务或状态异常，请稍后刷新。");
+            throw new InvalidOperationException("此对话正在处理任务或状态异常，未发送。可新建对话或稍后再试。");
         return Field(row, "id")!;
     }
 
@@ -162,11 +165,17 @@ public sealed class CodexAgent : IAgent
     /// <inheritdoc/>
     public async Task<string> SendAsync(Forward draft, CancellationToken token)
     {
-        var input = Input(draft);
+        var submission = await SubmitAsync(draft, token, token);
+        await submission.Completion;
+        return submission.ThreadId;
+    }
+
+    /// <summary>恢复或创建目标对话，确认归属和空闲状态后才允许发送图文。</summary>
+    private static async Task<string> PrepareAsync(AppServer server, Forward draft, CancellationToken token)
+    {
         var project = draft.Project;
         if (!Path.IsPathFullyQualified(project.Root) || !Directory.Exists(project.Root))
             throw new InvalidOperationException("项目目录不可用。");
-        using var server = new AppServer();
         await server.ConnectAsync(token);
         if (project.Id is { } projectId)
         {
@@ -209,25 +218,78 @@ public sealed class CodexAgent : IAgent
         var id = Check(response.GetProperty("thread"), draft);
         if (Field(response, "cwd") is { } cwd && !project.Matches(cwd))
             throw new InvalidOperationException("服务端工作目录与目标不符。");
+        return id;
+    }
 
-        // 自此开始断线就可能已经送达，保留线程号供人工核对，禁止自动重试。
+    /// <inheritdoc/>
+    public async Task<Submission> SubmitAsync(Forward draft, CancellationToken token, CancellationToken lifetime)
+    {
+        var input = Input(draft);
+        if (draft.Target.Id is { } selected && active.ContainsKey(selected))
+            throw new InvalidOperationException("此对话仍在处理上一条消息，未发送。可新建对话或稍后再试。");
+
+        var server = new AppServer();
+        string? reserved = null;
+        bool transferred = false;
         try
         {
-            var started = await server.CallAsync("turn/start", new JsonObject
+            var id = await PrepareAsync(server, draft, token);
+            if (!active.TryAdd(id, 0))
+                throw new InvalidOperationException("此对话仍在处理上一条消息，未发送。可新建对话或稍后再试。");
+            reserved = id;
+            token.ThrowIfCancellationRequested();
+            lifetime.ThrowIfCancellationRequested();
+
+            // 写出后断线可能已经送达。只有匹配本次请求的有效回执才允许清空草稿。
+            try
             {
-                ["threadId"] = id, ["input"] = input, ["approvalPolicy"] = "never",
-                ["sandboxPolicy"] = new JsonObject { ["type"] = "readOnly", ["networkAccess"] = false }
-            }, token);
-            var turn = started.GetProperty("turn");
-            var status = Field(turn, "status");
-            if (status == "inProgress")
-                status = await server.WaitAsync(id, turn.GetProperty("id").GetString()!, token);
-            if (status != "completed") throw new IOException($"轮次未完成（{status}）。");
-            return id;
+                var started = await server.CallAsync("turn/start", new JsonObject
+                {
+                    ["threadId"] = id, ["input"] = input, ["approvalPolicy"] = "never",
+                    ["sandboxPolicy"] = new JsonObject { ["type"] = "readOnly", ["networkAccess"] = false }
+                }, token);
+                var turn = started.GetProperty("turn");
+                var turnId = Field(turn, "id");
+                if (string.IsNullOrWhiteSpace(turnId)) throw new IOException("缺少轮次标识。");
+                var status = Field(turn, "status");
+                if (status == "completed") return new(id, Task.CompletedTask);
+                if (status != "inProgress") throw new IOException($"轮次未完成（{status}）。");
+
+                // 连接属于本次轮次。提前释放会关闭 stdio 并终止仍在生成的任务。
+                var completion = Task.Run(() => FinishAsync(server, id, turnId, lifetime));
+                transferred = true;
+                return new(id, completion);
+            }
+            catch (Exception e)
+            {
+                throw new InvalidOperationException($"请先核对对话 {id}，避免重复发送。{(e is IOException or ServerError ? e.Message : "未确认接收。")}", e);
+            }
+        }
+        finally
+        {
+            if (!transferred)
+            {
+                if (reserved != null) active.TryRemove(reserved, out _);
+                server.Dispose();
+            }
+        }
+    }
+
+    /// <summary>保持接收回执对应的连接，消费通知并拒绝交互请求。只释放本次轮次占用的资源。</summary>
+    private async Task FinishAsync(AppServer server, string id, string turnId, CancellationToken lifetime)
+    {
+        try
+        {
+            using (server)
+            {
+                var status = await server.WaitAsync(id, turnId, lifetime);
+                if (status != "completed") throw new IOException($"轮次未完成（{status}）。");
+            }
         }
         catch (Exception e)
         {
-            throw new InvalidOperationException($"请先核对对话 {id}，避免重复发送。{(e is IOException or ServerError ? e.Message : "未确认完成。")}", e);
+            throw new InvalidOperationException($"Codex 已接收，请核对对话 {id}。{(e is IOException ? e.Message : "未确认完成。")}", e);
         }
+        finally { active.TryRemove(id, out _); }
     }
 }

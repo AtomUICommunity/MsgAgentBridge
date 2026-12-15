@@ -6,7 +6,7 @@ using MsgAgentBridge.Routing.Models;
 namespace MsgAgentBridge.Tests.Presentation;
 
 /// <summary>测试桌面仅返回内存数据，无系统剪贴板访问或网络请求。</summary>
-internal sealed class SimulatedDesktop : IAgent, IImporter
+internal class SimulatedDesktop : IAgent, IImporter
 {
     /// <inheritdoc/>
     public string Name { get; init; } = "Codex";

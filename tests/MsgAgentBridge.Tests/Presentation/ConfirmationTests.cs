@@ -244,6 +244,48 @@ public sealed class ConfirmationTests
         Assert.Empty(desktop.Pending);
     }
 
+    /// <summary>接收即解锁，无需等待模型输出或列表刷新。旧轮次的失败不覆盖最新回执与正在编辑的内容。</summary>
+    [Fact]
+    public async Task AcceptedTurnsReleaseEditorAndKeepNewerDraft()
+    {
+        var desktop = new DelayedDesktop();
+        using var vm = new MainViewModel([desktop], desktop);
+        await vm.RefreshCommand.ExecuteAsync(null);
+        vm.SelectedProject = vm.Projects[0];
+        await Ready(vm);
+        vm.SelectedConversation = vm.Conversations[0];
+        vm.Quote = "第一条";
+        await vm.SendCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(vm.Busy);
+        Assert.False(vm.Loading);
+        Assert.Contains("已接收", vm.Receipt);
+        Assert.Empty(vm.Quote);
+        var first = vm.ReceiptLink;
+        Assert.NotNull(first);
+        Assert.Null(vm.SelectedConversation);
+
+        vm.SelectedConversation = vm.Conversations[0];
+        vm.Quote = "第二条";
+        await vm.SendCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
+        var second = vm.ReceiptLink;
+        Assert.NotEqual(first, second);
+        Assert.Equal(2, desktop.Pending.Count);
+        Assert.Contains("2 个任务", vm.BackgroundHint);
+        vm.Quote = "第三条草稿";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        desktop.Turns[1].SetResult();
+        while (!vm.Receipt.Contains("已完成") || vm.BackgroundHint?.StartsWith('1') != true)
+            await Task.Delay(10, timeout.Token);
+        desktop.Turns[0].SetException(new IOException("模拟失败"));
+        while (vm.BackgroundHint != null) await Task.Delay(10, timeout.Token);
+        Assert.Contains(first.Segments.Last(), vm.BackgroundFailure);
+        Assert.Equal(second, vm.ReceiptLink);
+        Assert.Contains("已完成", vm.Receipt);
+        Assert.Equal("第三条草稿", vm.Quote);
+        vm.DismissFailureCommand.Execute(null);
+        Assert.Null(vm.BackgroundFailure);
+    }
+
     /// <summary>断线后保存原有草稿，不能自动重试或显示成功。</summary>
     [Fact]
     public async Task KeepsDraftOnFailure()

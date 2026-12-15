@@ -49,6 +49,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(AgentHint));
                 OnPropertyChanged(nameof(SendLabel));
                 OnPropertyChanged(nameof(NeedsThread));
+                latestSubmission = null;
                 Receipt = "";
                 ReceiptLink = null;
                 _ = LoadAsync(null);
@@ -93,6 +94,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool floating = OperatingSystem.IsWindows();
     [ObservableProperty] private string receipt = "";
     [ObservableProperty] private Uri? receiptLink;
+    [ObservableProperty] private string? backgroundHint;
+    [ObservableProperty] private string? backgroundFailure;
+    private int pendingTurns;
+    private Submission? latestSubmission;
 
     /// <summary>刷新当前客户端的项目列表，避免沿用旧的投递目标。</summary>
     [RelayCommand]
@@ -357,7 +362,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Pictures.Clear();
     }
 
-    /// <summary>点击发送时校验目标并提交当前图文。投递失败保留草稿，收到完成回执后清空。</summary>
+    /// <summary>点击发送时校验目标并提交当前图文。提交失败保留草稿，支持接收回执的客户端无需等待回答。</summary>
     [RelayCommand]
     private async Task SendAsync()
     {
@@ -379,17 +384,36 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var target = agent.Manual ? new Conversation("在目标客户端手动选择对话") : SelectedConversation!;
         var draft = new Forward(project, target, Quote, Instruction, Pictures.Select(p => p.Bytes).ToArray());
         Busy = true;
-        Status = agent.Manual ? "正在复制文本…" : $"等待 {agent.Name} 完成，请保持程序运行…";
+        latestSubmission = null;
+        Status = agent.Manual ? "正在复制文本…" : agent is ISubmissionAgent
+            ? $"正在核对目标并提交给 {agent.Name}…" : $"等待 {agent.Name} 完成，请保持程序运行…";
         Receipt = "";
         ReceiptLink = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(10));
+        timeout.CancelAfter(agent is ISubmissionAgent ? TimeSpan.FromSeconds(45) : TimeSpan.FromMinutes(10));
         try
         {
             if (agent.Manual)
             {
                 // 桌面剪贴板由 UI 线程访问。手动交接没有会话回执，须保留原有草稿。
                 Status = await agent.SendAsync(draft, timeout.Token);
+                return;
+            }
+            if (agent is ISubmissionAgent direct)
+            {
+                var application = lifetime.Token;
+                var submission = await Task.Run(() => direct.SubmitAsync(draft, timeout.Token, application));
+                latestSubmission = submission;
+                _ = ObserveAsync(submission, agent.Name, application);
+                if (application.IsCancellationRequested) return;
+                Clear();
+                SelectedConversation = null;
+                // 原地补充已核实的新对话。重新拉取项目列表会再次锁住发送入口。
+                if (target.Id == null && SelectedAgent == agent && SelectedProject == project &&
+                    Conversations.All(item => item.Id != submission.ThreadId))
+                    Conversations = [.. Conversations.Take(1), new("刚刚新建", submission.ThreadId), .. Conversations.Skip(1)];
+                if (agent.Name == "Codex" && Guid.TryParseExact(submission.ThreadId, "D", out var thread))
+                    ReceiptLink = new Uri($"codex://threads/{thread:D}");
                 return;
             }
             var id = await Task.Run(() => agent.SendAsync(draft, timeout.Token));
@@ -403,6 +427,53 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception e) { Status = Describe(e); }
         finally { Busy = false; }
     }
+
+    /// <summary>接收后立即归还编辑器，终态仅更新对应回执，避免较慢的旧任务覆盖新草稿或新对话。</summary>
+    /// <param name="submission">已核对对话的本次回执。</param>
+    /// <param name="name">本次客户端的显示名称。</param>
+    /// <param name="application">退出应用后不再回写界面。</param>
+    private async Task ObserveAsync(Submission submission, string name, CancellationToken application)
+    {
+        var accepted = $"{name} 已接收，可继续转发。";
+        var id = submission.ThreadId;
+        Status = accepted;
+        Receipt = $"已接收   {id}";
+        pendingTurns++;
+        UpdateBackgroundHint();
+        try
+        {
+            await submission.Completion;
+            if (!application.IsCancellationRequested && ReferenceEquals(latestSubmission, submission))
+            {
+                Receipt = $"已完成   {id}";
+                if (Status == accepted) Status = $"{name} 已完成。";
+            }
+        }
+        catch (Exception)
+        {
+            if (application.IsCancellationRequested) return;
+            // 只展示对话标识，不泄露响应内容，也不自动恢复并重发已接收的消息。
+            BackgroundFailure = $"{name} 已接收但未确认完成，请核对对话 {id}。";
+            if (ReferenceEquals(latestSubmission, submission))
+            {
+                Receipt = $"待核对   {id}";
+                if (Status == accepted) Status = "请打开对话查看结果，避免重复发送。";
+            }
+        }
+        finally
+        {
+            pendingTurns--;
+            if (!application.IsCancellationRequested) UpdateBackgroundHint();
+        }
+    }
+
+    /// <summary>后台处理时可以继续转发，完全退出程序会关闭本地连接。</summary>
+    private void UpdateBackgroundHint() => BackgroundHint = pendingTurns == 0
+        ? null : $"{pendingTurns} 个任务在后台处理，请保持程序运行。";
+
+    /// <summary>关闭最近一次失败提示，不影响其他任务或草稿。</summary>
+    [RelayCommand]
+    private void DismissFailure() => BackgroundFailure = null;
 
     /// <summary>退出应用时取消等待中的列表和投递，清理临时图像。</summary>
     public void Dispose()

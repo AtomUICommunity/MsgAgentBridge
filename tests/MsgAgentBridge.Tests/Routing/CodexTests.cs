@@ -63,7 +63,20 @@ public sealed class CodexTests
         var project = Assert.Single(await agent.ProjectsAsync(token));
         var image = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
         var draft = new Forward(project, new("新建"), "模拟消息 A / bridge-fixture-A", "总结", [image]);
-        var id = await agent.SendAsync(draft, token);
+        using var submitting = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var first = await agent.SubmitAsync(draft, submitting.Token, token).WaitAsync(TimeSpan.FromSeconds(20));
+        submitting.Cancel();
+        var id = first.ThreadId;
+        try
+        {
+            Assert.False(first.Completion.IsCompleted);
+            var busy = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                agent.SubmitAsync(draft with { Target = new("处理中", id) }, token, token));
+            Assert.Contains("仍在处理", busy.Message);
+            Assert.False(first.Completion.IsCompleted);
+        }
+        finally { File.WriteAllText(Path.Combine(home, "allow-answer"), "ok"); }
+        await first.Completion.WaitAsync(token);
         var thread = Assert.Single(await agent.ConversationsAsync(project, token));
         Assert.Equal(id, thread.Id);
         Assert.Equal(id, await agent.SendAsync(draft with { Target = thread, Quote = "模拟消息 B / bridge-fixture-B", Images = [] }, token));

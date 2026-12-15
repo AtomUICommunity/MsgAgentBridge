@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 requests = []
 
@@ -16,6 +17,14 @@ class Model(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         requests.append(body)
         number = str(len(requests))
+        # 首次请求不返回回答，直到测试确认已收到回执、提交令牌已取消且同对话防重发有效。
+        if len(requests) == 1:
+            deadline = time.monotonic() + 35
+            while not Path(home, "allow-answer").exists():
+                if time.monotonic() > deadline:
+                    self.send_error(408, "Submission did not return before completion")
+                    return
+                time.sleep(0.05)
         if b"bridge-simulated-failure" in body:
             self.send_error(400, "Fixture rejected")
             return
@@ -51,7 +60,7 @@ stream_max_retries = 0
     env.update(CODEX_HOME=home, BRIDGE_TEST_HOME=home, NO_PROXY="127.0.0.1,localhost")
     env.update(BRIDGE_PYTHON=sys.executable, BRIDGE_ACP_FIXTURE=str(Path(__file__).resolve().with_name("acp_fixture.py")))
     try:
-        subprocess.run(["dotnet", "test", "MsgAgentBridge.slnx", "--no-restore", "-m:1"],
+        subprocess.run(["dotnet", "test", "MsgAgentBridge.slnx", "-c", "Release", "--no-restore", "-m:1"],
                        cwd=Path(__file__).resolve().parents[1], env=env, check=True)
     finally:
         # Windows 上先结束 select 等待，再由上下文管理器关闭套接字。
@@ -62,4 +71,4 @@ stream_max_retries = 0
     assert b"bridge-legacy" in requests[2] and b"bridge-fixture-A" not in requests[2]
     assert b"bridge-resume-legacy" in requests[3] and b"bridge-fixture-A" not in requests[3]
     assert b"bridge-simulated-failure" in requests[4]
-    print("New, resumed, isolated directory, image and rejected turns verified against loopback.")
+    print("Early acceptance, busy thread, new, resumed, isolated directory, image and rejected turns verified against loopback.")
