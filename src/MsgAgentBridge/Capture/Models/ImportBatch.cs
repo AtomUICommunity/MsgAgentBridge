@@ -1,3 +1,5 @@
+using MsgAgentBridge.Routing.Models;
+
 namespace MsgAgentBridge.Capture.Models;
 
 /// <summary>用户单次粘贴或导入的临时快照，图片均为解码并重新编码后的 PNG。</summary>
@@ -55,8 +57,14 @@ public sealed record ImportBatch(string Text, IReadOnlyList<byte[]> Images)
     /// <summary>缺失图片中属于动画表情的条数，已包含在 MissingImages 内。</summary>
     public int MissingStickers { get; init; }
 
+    /// <summary>本次导入明确匹配的本机文件，顺序与消息一致，不含封面或抽帧。</summary>
+    public IReadOnlyList<LocalAttachment> LocalFiles { get; init; } = [];
+
     /// <summary>只保留消息位置、未作为附件导入的视频条数。</summary>
     public int OmittedVideos { get; init; }
+
+    /// <summary>未能在企业微信文件缓存中匹配到原件的普通文件数。</summary>
+    public int MissingFiles { get; init; }
 
     /// <summary>以已勾选气泡截图或动画表情静态帧作为预览的图片数。</summary>
     public int PreviewImages { get; init; }

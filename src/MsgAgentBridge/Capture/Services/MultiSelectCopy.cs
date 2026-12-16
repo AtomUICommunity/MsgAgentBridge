@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 using MsgAgentBridge.Capture.Models;
+using MsgAgentBridge.Routing.Models;
 
 namespace MsgAgentBridge.Capture.Services;
 
@@ -89,15 +90,43 @@ internal static class MultiSelectCopy
             CaptureTrace.Step("clipboard", "miss", "no-messages");
             return null;
         }
-        // 图片消息只带文件名，原图按名字去客户端缓存里取；取不到就保留占位符，不静默丢条。
+        return BuildWeWork(messages, token);
+    }
+
+    /// <summary>按勾选顺序组装企业微信消息。视频只使用原片引用，绝不把视频封面作为普通图片附带。</summary>
+    /// <param name="messages">从本次企业微信私有格式解析的记录。</param>
+    /// <param name="token">取消后不再查找后续附件。</param>
+    /// <param name="cacheRoot">测试时使用隔离目录，实际导入使用企业微信数据根。</param>
+    /// <returns>可核对的文字、图片和本机视频引用。</returns>
+    internal static ImportBatch BuildWeWork(IReadOnlyList<ClipboardMessage> messages, CancellationToken token, string? cacheRoot = null)
+    {
+        var attachments = new List<LocalAttachment>();
+        int omitted = 0, missing = 0;
         var imageRows = new List<int>();
         var images = new List<byte[]>();
         var lines = new List<string>(messages.Count);
         var attached = 0;
         foreach (var message in messages)
         {
+            token.ThrowIfCancellationRequested();
             var body = message.Text;
-            if (message.ImageName is { } name)
+            if ((message.VideoName ?? message.FileName) is { } fileName)
+            {
+                bool video = message.VideoName != null;
+                string label = video ? "视频" : "文件";
+                if (ImageCacheLocator.FindAttachment(fileName, video, message.AttachmentSize, cacheRoot) is { } file)
+                {
+                    attachments.Add(file);
+                    body = $"[{label}：{file.Name}]";
+                }
+                else
+                {
+                    if (video) omitted++;
+                    else missing++;
+                    body = $"[{label}：{fileName}，未附带]";
+                }
+            }
+            else if (message.ImageName is { } name)
             {
                 if (attached >= MaxImages)
                     body = $"{body}（原图未附带：超出单次 {MaxImages} 张上限）";
@@ -112,10 +141,13 @@ internal static class MultiSelectCopy
             lines.Add(Format(message, body));
         }
         CaptureTrace.Step("clipboard", "hit",
-            $"rows={messages.Count} fresh={(changed ? 1 : 0)} images={images.Count}");
+            $"rows={messages.Count} images={images.Count} files={attachments.Count} omitted={omitted + missing}");
         return ImportBatch.FromLines(lines, images, imageRows) with
         {
             SelectedCount = messages.Count,
+            LocalFiles = attachments,
+            MissingFiles = missing,
+            OmittedVideos = omitted,
             CompleteSelection = true
         };
     }

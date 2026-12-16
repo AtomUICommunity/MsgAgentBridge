@@ -78,14 +78,14 @@
     <Grid Grid.Row="1" ColumnDefinitions="1.64*,1*" ColumnSpacing="16" Margin="20,18,20,0">
       <Grid IsEnabled="{Binding !Busy}" RowDefinitions="*,Auto" RowSpacing="14">
           <Border Classes="card">
-            <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
+            <Grid RowDefinitions="Auto,*,Auto,Auto,Auto" RowSpacing="10">
               <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                   <Path Classes="icon" Data="M4 2 H14 Q16 2 16 4 V11 Q16 13 14 13 H8 L4 16 V13 Q2 13 2 11 V4 Q2 2 4 2 Z M5.5 6 H12.5 M5.5 9.5 H10"/>
                   <TextBlock Classes="heading" Text="聊天预览"/>
                 </StackPanel>
                 <Button Grid.Column="1" Classes="tool" Content="清空" Command="{Binding ClearCommand}"
-                        ToolTip.Tip="清空聊天、图片和任务要求"/>
+                        ToolTip.Tip="清空聊天、图片、文件引用和任务要求"/>
                 <StackPanel Grid.Column="2" Orientation="Horizontal">
                   <Button Classes="tool paste" Content="粘贴" CornerRadius="6,0,0,6" Padding="12,4" Command="{Binding PasteCommand}"/>
                   <Button Classes="tool paste" x:Name="ImportButton" CornerRadius="0,6,6,0" Padding="7,4"
@@ -123,7 +123,25 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
-              <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+              <StackPanel Grid.Row="3" IsVisible="{Binding HasLocalFiles}" Spacing="4">
+                <TextBlock Classes="hint" Text="将向 Codex 提供下列文件的本机路径，文件留在本机。"/>
+                <ScrollViewer MaxHeight="78" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl ItemsSource="{Binding LocalFiles}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="model:LocalAttachment">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                          <TextBlock Text="{Binding FullName}" ToolTip.Tip="{Binding FullName}" TextTrimming="PrefixCharacterEllipsis"
+                                     VerticalAlignment="Center" FontSize="13"/>
+                          <Button Grid.Column="1" Classes="tool" Content="移除" ToolTip.Tip="只移除文件引用，保留本机文件"
+                                  Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).RemoveLocalFileCommand}"
+                                  CommandParameter="{Binding}"/>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </StackPanel>
+              <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
                 <TextBlock Classes="hint" Text="请核对聊天内容，移除无关信息。"/>
                 <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Quote.Length, StringFormat='{}{0} 字符'}"/>
                 <TextBlock Grid.Column="2" Classes="hint" Text="{Binding Pictures.Count, StringFormat='{}{0} 张图片'}"/>

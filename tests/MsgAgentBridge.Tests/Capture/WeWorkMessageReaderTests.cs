@@ -98,6 +98,30 @@ public sealed class WeWorkMessageReaderTests
         Assert.Equal("后面这条是文字", messages[1].Text);
     }
 
+    /// <summary>企业微信视频优先于同条消息的封面，正文、昵称、路径和普通消息均不能触发视频查找。</summary>
+    [Fact]
+    public void RecognizesOnlyStructuredVideoNames()
+    {
+        var media = BytesField(102, Join(BytesField(1, "ignored/clip.MP4"u8.ToArray()),
+            VarintField(3, 1234), BytesField(107, "clip.MP4"u8.ToArray())));
+        var payload = Archive(Collection(
+            Record("甲", 1_700_000_001, null, media),
+            Record("乙", 1_700_000_002, Content("clip.mp4", false), media),
+            Record("clip.mp4", 1_700_000_003, null),
+            Record("丙", 1_700_000_004, null, BytesField(102, BytesField(107, "../other.mp4"u8.ToArray()))),
+            Record("丁", 1_700_000_005, null, BytesField(103, Join(BytesField(2, "测试.txt"u8.ToArray()), VarintField(4, 42))))));
+        var messages = WeWorkMessageReader.Read(payload);
+        Assert.Equal(5, messages.Count);
+        Assert.Equal(1234L, messages[0].AttachmentSize);
+        Assert.Equal("测试.txt", messages[4].FileName);
+        Assert.Equal(42L, messages[4].AttachmentSize);
+        Assert.Equal("[视频]", messages[0].Text);
+        Assert.Equal("clip.MP4", messages[0].VideoName);
+        Assert.Null(messages[0].ImageName);
+        Assert.Equal("clip.mp4", messages[1].Text);
+        Assert.All(messages.Skip(1), item => Assert.Null(item.VideoName));
+    }
+
     /// <summary>客户端对截图做过文字识别时，把那段文字带进正文，比一句"[图片]"有用。</summary>
     [Fact]
     public void IncludesClientSideImageText()

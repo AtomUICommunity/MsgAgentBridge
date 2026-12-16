@@ -6,10 +6,11 @@ using System.Diagnostics;
 using System.Runtime.Versioning;
 using MsgAgentBridge.Capture.Contracts;
 using MsgAgentBridge.Capture.Models;
+using MsgAgentBridge.Routing.Models;
 
 namespace MsgAgentBridge.Capture.Services;
 
-/// <summary>使用 Avalonia 系统接口显式导入，所有图片在预览前固定内容，不上传文件路径。</summary>
+/// <summary>显式导入图文和本机文件。图片在预览前固定内容，视频仅保留已验证的本机文件引用。</summary>
 /// <param name="owner">系统选择器所属的主窗口。</param>
 internal sealed class DesktopImporter(Window owner) : IImporter
 {
@@ -52,7 +53,7 @@ internal sealed class DesktopImporter(Window owner) : IImporter
     [SupportedOSPlatform("windows")]
     private static Task<ImportBatch?> PasteWeChatAsync(uint? stamp) => Task.Run(() => PasteWeChat(stamp));
 
-    /// <summary>手动粘贴和辅助功能复制均复用微信图文解析，仅在复制来源与序号一致时接收附件。</summary>
+    /// <summary>手动粘贴和辅助功能复制复用微信图文及企业微信附件解析，仅在来源与序号一致时接收附件。</summary>
     /// <param name="expected">原生复制序号，手动粘贴使用当前序号。</param>
     /// <returns>微信图文预览。其他来源或普通文本交给系统粘贴。</returns>
     /// <exception cref="InvalidOperationException">读取过程中剪贴板遭到替换。</exception>
@@ -65,7 +66,23 @@ internal sealed class DesktopImporter(Window owner) : IImporter
         try
         {
             using var process = Process.GetProcessById(owner);
-            if (process.ProcessName.ToLowerInvariant() is not ("wechat" or "weixin")) return null;
+            var client = process.ProcessName.ToLowerInvariant();
+            if (client is "wxwork" or "wecom")
+            {
+                // 手动复制企业微信多选时，文件引用也必须来自本次私有格式，不能从普通文本推测。
+                var payload = ClipboardReader.Read(WeWorkMessageReader.FormatName, stamp, owner);
+                if (payload == null) return null;
+                try
+                {
+                    var messages = WeWorkMessageReader.Read(payload);
+                    if (!messages.Any(message => message.VideoName != null || message.FileName != null)) return null;
+                    if (stamp != ClipboardReader.Sequence() || owner != ClipboardReader.OwnerProcessId())
+                        throw new InvalidOperationException("复制内容已变化，已放弃读取。");
+                    return MultiSelectCopy.BuildWeWork(messages, default);
+                }
+                finally { Array.Clear(payload); }
+            }
+            if (client is not ("wechat" or "weixin")) return null;
         }
         catch (ArgumentException) { return null; }
         if (stamp != ClipboardReader.Sequence() || owner != ClipboardReader.OwnerProcessId())
@@ -82,16 +99,27 @@ internal sealed class DesktopImporter(Window owner) : IImporter
     /// <inheritdoc/>
     public async Task<ImportBatch?> FilesAsync()
     {
+        var patterns = new List<string> { "*.txt", "*.md", "*.png", "*.jpg", "*.jpeg", "*.webp" };
+        if (OperatingSystem.IsWindows()) patterns.Add("*.mp4");
         var files = await owner.StorageProvider.OpenFilePickerAsync(new()
         {
-            Title = "选择聊天文本或图片", AllowMultiple = true,
-            FileTypeFilter = [new("文本和图片") { Patterns = ["*.txt", "*.md", "*.png", "*.jpg", "*.jpeg", "*.webp"] }]
+            Title = "选择聊天文件", AllowMultiple = true,
+            FileTypeFilter = [new("支持的聊天文件") { Patterns = patterns }]
         });
         if (files.Count == 0) return null;
         var texts = new List<string>();
         var images = new List<byte[]>();
+        var attachments = new List<LocalAttachment>();
         foreach (var file in files)
         {
+            // 没有缓存原片时可手动补充。只保留文件引用，不把视频读入内存或计入图片大小。
+            if (OperatingSystem.IsWindows() && file.Name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+            {
+                if (file.TryGetLocalPath() is not { } path || LocalAttachment.Open(path) is not { } attachment)
+                    throw new InvalidDataException("请选择本机固定磁盘上可读取的 MP4 视频。");
+                attachments.Add(attachment);
+                continue;
+            }
             await using var stream = await file.OpenReadAsync();
             if (stream.Length > 12 * 1024 * 1024) throw new InvalidDataException("单个文件不能超过 12 MB。");
             switch (Path.GetExtension(file.Name).ToLowerInvariant())
@@ -102,12 +130,12 @@ internal sealed class DesktopImporter(Window owner) : IImporter
                 case ".png" or ".jpg" or ".jpeg" or ".webp":
                     using (var bitmap = new Bitmap(stream)) images.Add(Encode(bitmap));
                     break;
-                default: throw new InvalidDataException("只支持 TXT、MD、PNG、JPG、WebP。");
+                default: throw new InvalidDataException("不支持该文件类型，请按文件选择器列出的格式导入。");
             }
             if (images.Count > 8 || images.Sum(i => i.Length) > 12 * 1024 * 1024 || texts.Sum(t => t.Length) > 50000)
                 throw new InvalidDataException("超出导入上限，请分批选择。");
         }
-        return new(string.Join(Environment.NewLine, texts), images);
+        return new(string.Join(Environment.NewLine, texts), images) { LocalFiles = attachments };
     }
 
     /// <inheritdoc/>

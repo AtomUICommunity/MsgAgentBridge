@@ -1,9 +1,10 @@
 using System.Runtime.Versioning;
+using MsgAgentBridge.Routing.Models;
 
 namespace MsgAgentBridge.Capture.Services;
 
 /// <summary>
-/// 按文件名到企业微信本地图片缓存里取原图。
+/// 按附件文件名匹配企业微信本机 Cache 下的 Image 原图、Video 原片和 File 普通文件。
 /// <para>
 /// 剪贴板里只有图片的文件名和哈希，没有像素；但客户端把收到和发出的图片缓存在
 /// <c>Documents\WXWork\&lt;账号&gt;\Cache\Image\&lt;年-月&gt;\&lt;文件名&gt;</c>，
@@ -66,15 +67,44 @@ internal static class ImageCacheLocator
         return name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
     }
 
-    /// <summary>列出可能的缓存目录：每个账号的 <c>Cache\Image</c> 及其下的月份子目录。</summary>
-    /// <returns>候选目录，按"先月份、后根目录"的顺序展开。</returns>
-    private static IEnumerable<string> Directories()
+    /// <summary>核对视频或文件的名称和大小。不同账号或月份存在多个匹配时放弃，避免误发。</summary>
+    /// <param name="name">已从附件字段提取的纯文件名。</param>
+    /// <param name="video">是否从 Video 目录匹配，普通附件从 File 目录匹配。</param>
+    /// <param name="size">企业微信提供的原文件字节数，缺失时仅接受唯一同名项。</param>
+    /// <param name="cacheRoot">测试时隔离的缓存根目录，默认使用企业微信数据目录。</param>
+    /// <returns>唯一匹配且可读的本机附件，无法确认时为空。</returns>
+    internal static LocalAttachment? FindAttachment(string name, bool video, long? size, string? cacheRoot = null)
     {
-        foreach (var root in Roots())
+        if (!IsSafeName(name) || (video && !name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))) return null;
+        string? found = null;
+        foreach (var directory in Directories(video ? "Video" : "File", cacheRoot))
         {
-            foreach (var image in ImageDirectories(root))
+            try
             {
-                // 少数版本把文件直接放在 Image 下，先试这一层。
+                var path = Path.Combine(directory, name);
+                if (!File.Exists(path) || (size.HasValue && new FileInfo(path).Length != size)) continue;
+                if (found != null && !string.Equals(found, path, StringComparison.OrdinalIgnoreCase)) return null;
+                found = path;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return null;
+            }
+        }
+        return found == null ? null : LocalAttachment.Open(found);
+    }
+
+    /// <summary>列出指定媒体的缓存目录及其月份子目录。</summary>
+    /// <param name="kind">固定的 Image、Video 或 File 子目录名称。</param>
+    /// <param name="cacheRoot">测试环境的独立数据根，防止访问真实缓存。</param>
+    /// <returns>依次返回媒体目录和其月份子目录。</returns>
+    private static IEnumerable<string> Directories(string kind = "Image", string? cacheRoot = null)
+    {
+        foreach (var root in cacheRoot == null ? Roots() : [cacheRoot])
+        {
+            foreach (var image in MediaDirectories(root, kind))
+            {
+                // 少数版本把文件直接放在媒体目录下，先试这一层。
                 yield return image;
                 string[] months;
                 try
@@ -90,10 +120,11 @@ internal static class ImageCacheLocator
         }
     }
 
-    /// <summary>列出某个数据根目录下的图片缓存目录。</summary>
+    /// <summary>列出某个数据根目录下的媒体缓存目录。</summary>
     /// <param name="root">企业微信数据根目录。</param>
-    /// <returns>形如 <c>&lt;账号&gt;\Cache\Image</c> 与 <c>Global\Image</c> 的目录。</returns>
-    private static IEnumerable<string> ImageDirectories(string root)
+    /// <param name="kind">固定的媒体子目录名称。</param>
+    /// <returns>账号缓存和全局缓存中匹配的目录。</returns>
+    private static IEnumerable<string> MediaDirectories(string root, string kind)
     {
         string[] accounts;
         try
@@ -106,10 +137,10 @@ internal static class ImageCacheLocator
         }
         foreach (var account in accounts)
         {
-            var image = Path.Combine(account, "Cache", "Image");
+            var image = Path.Combine(account, "Cache", kind);
             if (Directory.Exists(image)) yield return image;
         }
-        var global = Path.Combine(root, "Global", "Image");
+        var global = Path.Combine(root, "Global", kind);
         if (Directory.Exists(global)) yield return global;
     }
 

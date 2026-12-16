@@ -14,4 +14,13 @@ internal sealed record ClipboardMessage(string Sender, DateTimeOffset? Time, str
     /// 客户端把原图缓存在本地，按名字可以取回来。
     /// </summary>
     internal string? ImageName { get; init; }
+
+    /// <summary>企业微信媒体字段中的 MP4 纯文件名。普通正文、引用和发送人名称均不作为查找依据。</summary>
+    internal string? VideoName { get; init; }
+
+    /// <summary>企业微信普通文件附件中的原始文件名，不接受正文或路径。</summary>
+    internal string? FileName { get; init; }
+
+    /// <summary>客户端记录的附件字节数。存在时必须和本机文件长度一致。</summary>
+    internal long? AttachmentSize { get; init; }
 }

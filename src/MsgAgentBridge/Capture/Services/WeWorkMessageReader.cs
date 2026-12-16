@@ -61,7 +61,35 @@ internal static class WeWorkMessageReader
                 Collect(payload, body.Offset, body.Length, 0, found);
                 text = Choose(found);
             }
-            // 没有正文的多半是图片：记录里带着原图文件名，缓存里能按名字找回像素。
+            // 企业微信视频为 #102，图片和文件共用 #103。只认顶层附件，不读取 #20 的引用副本。
+            if (text == null && fields.FirstOrDefault(f => f.Wire == 2 && f.Number is 102 or 103) is { Number: 102 or 103 } media)
+            {
+                bool video = media.Number == 102;
+                var parts = Parse(payload, media.Offset, media.Length, out bool complete);
+                var nameField = parts.FirstOrDefault(f => f.Wire == 2 && f.Number == (video ? 107 : 2));
+                string? name = complete && nameField.Length is > 0 and <= 1024
+                    ? Decode(payload, nameField.Offset, nameField.Length) : null;
+                // 只使用结构化纯文件名。#102.1 即使形似完整路径也不能用来直接访问磁盘。
+                if (name is { Length: <= 260 } && !name.Contains("..", StringComparison.Ordinal) &&
+                    name.IndexOfAny(['/', '\\', ':', '\r', '\n', '\t']) < 0 && !IsImageName(name) &&
+                    (video ? name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) : Path.HasExtension(name)))
+                {
+                    var size = parts.FirstOrDefault(f => f.Wire == 0 && f.Number == (video ? 3 : 4));
+                    messages.Add(new ClipboardMessage(sender, time, video ? "[视频]" : "[文件]")
+                    {
+                        VideoName = video ? name : null,
+                        FileName = video ? null : name,
+                        AttachmentSize = size.Number != 0 && size.Value <= long.MaxValue ? (long)size.Value : null
+                    });
+                    continue;
+                }
+                if (video)
+                {
+                    // 没有可靠的原片名称时仍保留消息，绝不附带视频封面。
+                    messages.Add(new ClipboardMessage(sender, time, "[视频，未附带]"));
+                    continue;
+                }
+            }
             var image = text == null ? ImageName(payload, record) : null;
             var shown = text ?? (image != null ? Placeholder(payload, record) : "[非文本消息]");
             messages.Add(new ClipboardMessage(sender, time, shown) { ImageName = image });

@@ -36,13 +36,36 @@ internal static class AotSmoke
             Program.BuildAvaloniaApp().SetupWithoutStarting();
             var owner = new MainWindow();
             using var vm = new MainViewModel([new CodexAgent()], new DesktopImporter(owner)) { Floating = false, Quote = draft.Quote };
+            // 仅在本机临时目录构造文件头，验证无图片的文件引用在裁剪后也能绑定到附件列表。
+            if (OperatingSystem.IsWindows())
+            {
+                var sample = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.mp4");
+                try
+                {
+                    File.WriteAllBytes(sample, "\0\0\0\u000cftypisom"u8.ToArray());
+                    vm.LocalFiles.Add(LocalAttachment.Open(sample) ?? throw new InvalidDataException("文件引用验证失败。"));
+                }
+                finally { File.Delete(sample); }
+            }
             owner.DataContext = vm;
+            if (OperatingSystem.IsWindows())
+            {
+                // ItemsControl 要在窗口应用主题和模板后才生成行。隐藏测试窗口且不抢用户焦点。
+                owner.Opacity = 0;
+                owner.ShowActivated = false;
+                owner.ShowInTaskbar = false;
+                owner.Show();
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            }
             var content = (Control)owner.Content!;
             var size = new Size(1024, 720);
             content.Measure(size);
             content.Arrange(new Rect(size));
             if (owner.FindControl<TextBox>("QuoteEditor")?.Text != draft.Quote)
                 throw new InvalidOperationException("预览绑定失效。");
+            if (OperatingSystem.IsWindows() && !Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(content)
+                .OfType<TextBlock>().Any(item => item.IsVisible && item.Text == vm.LocalFiles[0].FullName))
+                throw new InvalidOperationException("文件路径预览绑定失效。");
             owner.Close();
             Console.WriteLine("AtomUI OK");
             return 0;

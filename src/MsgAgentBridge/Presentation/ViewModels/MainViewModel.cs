@@ -34,6 +34,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         Agents = agents;
         this.importer = importer;
+        LocalFiles.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasLocalFiles));
         this.openThread = openThread;
         selectedAgent = agents.FirstOrDefault(agent => agent.IsAvailable);
     }
@@ -85,6 +86,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>已确认选择顺序的图片，发送前可逐张删除。</summary>
     public ObservableCollection<Picture> Pictures { get; } = [];
+
+    /// <summary>预览区逐项显示的本机文件引用。发送时只保留未被用户移除的路径。</summary>
+    public ObservableCollection<LocalAttachment> LocalFiles { get; } = [];
+
+    /// <summary>仅当文件引用列表非空时显示本机路径及移除入口。</summary>
+    public bool HasLocalFiles => LocalFiles.Count > 0;
 
     [ObservableProperty] private IReadOnlyList<Project> projects = [];
     [ObservableProperty] private IReadOnlyList<Conversation> conversations = [];
@@ -185,7 +192,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private Task PasteAsync() => ImportAsync(false, null);
 
-    /// <summary>打开文件选择器，允许批量插入文本和图片。</summary>
+    /// <summary>打开文件选择器，允许批量插入文本、图片，Windows 下还可补充文件引用。</summary>
     [RelayCommand]
     private Task FilesAsync() => ImportAsync(true, null);
 
@@ -227,8 +234,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             ImportBatch? batch = captured ?? (files ? await importer.FilesAsync() : await importer.PasteAsync(stamp));
             if (batch == null || lifetime.IsCancellationRequested) return;
-            if (string.IsNullOrWhiteSpace(batch.Text) && batch.Images.Count == 0)
-                throw new InvalidDataException("没有可导入的文字或图片，原预览已保留。");
+            if (string.IsNullOrWhiteSpace(batch.Text) && batch.Images.Count == 0 && batch.LocalFiles.Count == 0)
+                throw new InvalidDataException("没有可导入的文字、图片或文件，原预览已保留。");
             if (!Fits(batch, false)) throw new InvalidDataException(ImportLimit);
 
             var status = batch.NativeSelection ? $"系统选区直接返回了 {batch.SelectedCount} 条消息。请核对数量和顺序。"
@@ -236,10 +243,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 : captured != null ? $"仅导入当前可见的 {batch.SelectedCount} 条勾选消息。请核对范围，缺少的内容可手动粘贴或导入。"
                 : stamp.HasValue ? "已通过原生批量复制导入。请核对首尾消息、数量和图片。"
                 : "已追加到预览，请核对消息范围、顺序和图片。";
-            if ((captured != null || stamp.HasValue) && (Quote.Length != 0 || Pictures.Count != 0))
+            if (!batch.CompleteSelection && batch.LocalFiles.Count > 0) status = $"已添加 {batch.LocalFiles.Count} 个本机文件引用，请核对文件路径。";
+            if ((captured != null || stamp.HasValue) && (Quote.Length != 0 || Pictures.Count != 0 || LocalFiles.Count != 0))
             {
                 CanAppendImport = Fits(batch, true);
-                ImportSummary = $"原有 {Quote.Length} 字符、{Pictures.Count} 张图片。本次转发 {batch.Text.Length} 字符、{batch.Images.Count} 张图片。";
+                ImportSummary = $"原有 {Quote.Length} 字符、{Pictures.Count} 张图片、{LocalFiles.Count} 个文件。本次转发 {batch.Text.Length} 字符、{batch.Images.Count} 张图片、{batch.LocalFiles.Count} 个文件。";
                 pendingImport = (batch, status);
                 ChoosingImport = true;
                 return;
@@ -317,9 +325,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             foreach (var picture in added) picture.Dispose();
             throw;
         }
-        if (!append) ClearPictures();
+        if (!append) ClearAttachments();
         Quote = next;
         foreach (var item in added) Pictures.Add(item);
+        foreach (var attachment in batch.LocalFiles) LocalFiles.Add(attachment);
         Status = status;
     }
 
@@ -329,12 +338,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static string ClipboardStatus(ImportBatch batch)
     {
         var text = $"批量复制导入了 {batch.SelectedCount} 条，附图 {batch.Images.Count} 张。";
+        if (batch.LocalFiles.Count > 0) text += $"已附 {batch.LocalFiles.Count} 个本机文件引用。";
         if (batch.PreviewImages > 0) text += $"其中 {batch.PreviewImages} 张是预览图。";
         int photos = batch.MissingImages - batch.MissingStickers;
         if (photos > 0) text += $"缺 {photos} 张图片。";
         if (batch.MissingStickers > 0) text += $"{batch.MissingStickers} 个表情仅保留标记。";
-        if (batch.OmittedVideos > 0) text += $"{batch.OmittedVideos} 个视频仅保留标记。";
-        return batch.MissingImages > 0 || batch.OmittedVideos > 0 ? text : text + "请核对勾选数量和顺序。";
+        if (batch.OmittedVideos > 0) text += $"{batch.OmittedVideos} 个视频仅保留标记，可通过「导入文件」补充 MP4。";
+        if (batch.MissingFiles > 0) text += $"{batch.MissingFiles} 个文件未匹配，请下载原文件后重试。";
+        return batch.MissingImages > 0 || batch.OmittedVideos > 0 || batch.MissingFiles > 0 ? text : text + "请核对勾选数量和顺序。";
     }
 
     /// <summary>删除当前图片，使其不再包含在发送内容中。</summary>
@@ -345,18 +356,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!Busy && Pictures.Remove(item)) item.Dispose();
     }
 
+    /// <summary>仅从本次投递中移除附件路径，保留聊天记录，不改动磁盘文件。</summary>
+    /// <param name="attachment">预览中选定的本机文件。</param>
+    [RelayCommand]
+    private void RemoveLocalFile(LocalAttachment attachment)
+    {
+        if (!Busy) LocalFiles.Remove(attachment);
+    }
+
     /// <summary>清空草稿，释放所有缩略图。成功发送后自动执行。</summary>
     [RelayCommand]
     private void Clear()
     {
         if (ChoosingImport) return;
-        ClearPictures();
+        ClearAttachments();
         Quote = Instruction = "";
     }
 
     /// <summary>移除附件并释放缩略图，不修改任务和目标。</summary>
-    private void ClearPictures()
+    private void ClearAttachments()
     {
+        LocalFiles.Clear();
         foreach (var picture in Pictures) picture.Dispose();
         Pictures.Clear();
     }
@@ -366,8 +386,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task SendAsync()
     {
         if (Busy || Loading) return;
-        if (string.IsNullOrWhiteSpace(Quote) && Pictures.Count == 0) { Status = "请先添加聊天内容。"; return; }
+        if (string.IsNullOrWhiteSpace(Quote) && Pictures.Count == 0 && LocalFiles.Count == 0) { Status = "请先添加聊天内容。"; return; }
         if (SelectedAgent is not { } agent) return;
+        // 本机路径可能包含账号信息，不能在切换到其它客户端后随聊天文本带出。
+        if (LocalFiles.Count != 0 && !agent.DesktopQueue)
+        {
+            Status = "本机文件引用仅支持 Codex，请切换客户端或移除文件引用。";
+            return;
+        }
         if (agent.Manual && Pictures.Count > 0)
         {
             Status = "手动交接只支持文本，请移除图片或选择可直接接收图片的 Agent。";
@@ -381,7 +407,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         var project = SelectedProject ?? new Project("手动选择", "");
         var target = agent.Manual ? new Conversation("在目标客户端手动选择对话") : SelectedConversation!;
-        var draft = new Forward(project, target, Quote, Instruction, Pictures.Select(p => p.Bytes).ToArray());
+        var draft = new Forward(project, target, Quote, Instruction, Pictures.Select(p => p.Bytes).ToArray())
+        {
+            LocalFiles = LocalFiles.ToArray()
+        };
         Busy = true;
 
         Status = agent.Manual ? "正在复制文本…" : agent.DesktopQueue
