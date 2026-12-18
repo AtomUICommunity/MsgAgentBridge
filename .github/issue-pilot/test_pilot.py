@@ -1,0 +1,165 @@
+import json
+import subprocess
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import pilot as p
+
+
+class PilotTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        p.ROOT = root
+        p.DATA = root / "proposal"
+        p.DATA.mkdir()
+        self.project = root / "project"
+        self.remote = root / "test.git"
+        self.requests = []
+        self.prs = []
+        self.git = lambda *args: p.run("git", *args, cwd=self.project).decode().strip()
+        env = patch.object(p, "env", dict(GITHUB_OUTPUT=str(root / "outputs"),
+                         GITHUB_REPOSITORY="owner/repo", GITHUB_REPOSITORY_OWNER="owner",
+                         BASE="main", GITHUB_RUN_NUMBER="2", GITHUB_RUN_ATTEMPT="1",
+                         RUN_URL="https://example.org/run", PREVIOUS="new",
+                         ARTIFACT="https://example.org/build", BUILD="success",
+                         DECISION="change", NUMBER="7"))
+        env.start()
+        self.addCleanup(env.stop)
+        mock = patch.object(p, "api", side_effect=self.api)
+        mock.start()
+        self.addCleanup(mock.stop)
+        p.run("git", "init", "-q", "--bare", str(self.remote))
+        p.run("git", "init", "-q", "-b", "main", str(self.project))
+        self.git("config", "core.autocrlf", "false")
+        self.git("remote", "add", "origin", str(self.remote))
+        (self.project / "src").mkdir()
+        self.source = self.project / "src" / "Sample.cs"
+        self.source.write_bytes(b"// before\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=t@example.org", "commit", "-qm", "base")
+        p.env["SOURCE"] = self.git("rev-parse", "HEAD")
+        self.result("change")
+
+    def api(self, path, payload=None):
+        if path == "issues/7":
+            return {"state": "open", "title": "Bug", "body": "test"}
+        if path.startswith("pulls?"):
+            return self.prs
+        if path == "pulls/8":
+            return self.prs[0]
+        if path == "pulls":
+            self.prs.append(dict(number=8, user=dict(login="github-actions[bot]"),
+                                 base=dict(ref="main"), state="open",
+                                 head=dict(ref=payload["head"], repo=dict(full_name="owner/repo"))))
+            return self.prs[0]
+        if path.endswith("/comments"):
+            self.requests.append((path, payload["body"]))
+            return {}
+        raise AssertionError(path)
+
+    def result(self, choice):
+        (p.DATA / "result.json").write_text(json.dumps(dict(
+            decision=choice, summary="change @other", details="try this")), encoding="utf-8")
+
+    def build(self):
+        p.collect()
+        # Use independent fresh checkouts for testing and publishing.
+        fresh = p.ROOT / "fresh"
+        p.run("git", "clone", "-c", "core.autocrlf=false", "-q", "--no-local",
+              str(self.project), str(fresh))
+        self.project.rename(p.ROOT / ("proposal-source-" + p.env["SOURCE"]))
+        fresh.rename(self.project)
+        self.git("remote", "set-url", "origin", str(self.remote))
+        self.git("config", "core.autocrlf", "false")
+        p.verify()
+        p.env["TREE"] = self.git("write-tree")
+        self.git("read-tree", "HEAD")
+
+    def test_revision(self):
+        for change in (b"// first\n", b"// revised\n"):
+            self.source.write_bytes(change)
+            self.build()
+            p.publish()
+            sha = p.run("git", "rev-parse", "refs/heads/codex/issue-7", cwd=self.remote).decode().strip()
+            self.assertEqual(p.run("git", "show", sha + ":src/Sample.cs", cwd=self.remote), change)
+            self.assertEqual(self.git("rev-parse", sha + "^"), p.env["SOURCE"])
+            self.git("checkout", "-q", "-B", "main", sha)
+            p.env.update(SOURCE=sha, PREVIOUS=sha)
+        self.assertEqual(len(self.prs), 1)
+        self.assertEqual(len(self.requests), 2)
+        self.assertIn("https://example.org/build", self.requests[-1][1])
+        self.assertNotIn("@other", self.requests[-1][1])
+        event = dict(issue=dict(number=8, pull_request={}),
+                     comment=dict(body="/codex 调整", user=dict(login="owner", type="User")))
+        self.assertEqual(p.target(event, "owner", "owner/repo"), (7, "调整"))
+        self.prs[0]["head"]["repo"]["full_name"] = "other/fork"
+        with self.assertRaises(ValueError):
+            p.target(event, "owner", "owner/repo")
+
+    def test_owner_only(self):
+        for login, body in [("other", "/codex run"), ("owner", "/codexx"), ("owner", "test")]:
+            with self.assertRaises(ValueError):
+                p.target(dict(issue=dict(number=7), comment=dict(
+                    body=body, user=dict(login=login, type="User"))), "owner", "owner/repo")
+
+    def test_org_reviewer_and_restricted_pr_creation(self):
+        p.env["PILOT_REVIEWER"] = "reviewer"
+        event = dict(issue=dict(number=7), comment=dict(body="/codex 调整",
+                     user=dict(login="reviewer", type="User")))
+        self.assertEqual(p.target(event, p.reviewer(), "owner/repo"), (7, "调整"))
+        event["comment"]["user"]["login"] = "owner"
+        with self.assertRaises(ValueError):
+            p.target(event, p.reviewer(), "owner/repo")
+        self.source.write_bytes(b"// reviewed\n")
+        self.build()
+
+        def restricted(path, payload=None):
+            if path == "pulls":
+                raise subprocess.CalledProcessError(1, "gh")
+            if path.startswith("pulls?"):
+                self.assertIn("head=owner:codex/issue-7", path)
+            return self.api(path, payload)
+
+        with patch.object(p, "api", side_effect=restricted):
+            p.publish()
+        self.assertFalse(self.prs)
+        path, body = self.requests[-1]
+        self.assertEqual(path, "issues/7/comments")
+        self.assertIn("@reviewer", body)
+        self.assertIn("/owner/repo/compare/main...codex/issue-7", body)
+        self.assertIn(p.env["ARTIFACT"], body)
+
+    def test_no_changes(self):
+        for choice in ("ask", "skip"):
+            self.result(choice)
+            p.env["DECISION"] = choice
+            p.publish()
+            self.assertEqual(self.requests[-1][0], "issues/7/comments")
+        self.assertFalse(self.prs)
+
+    def test_protected_paths(self):
+        folder = self.project / ".github"
+        folder.mkdir()
+        (folder / "inject.yml").write_bytes(b"unsafe")
+        with self.assertRaisesRegex(ValueError, "outside allowed"):
+            self.build()
+
+    def test_no_delivery_after_failure(self):
+        self.source.write_bytes(b"// change\n")
+        self.build()
+        p.env["BUILD"] = "failure"
+        with self.assertRaises(ValueError):
+            p.publish()
+        p.env.update(BUILD="success", TREE="wrong")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            p.publish()
+        self.assertFalse(self.prs)
+        self.assertEqual(p.run("git", "branch", cwd=self.remote), b"")
+
+
+if __name__ == "__main__":
+    unittest.main()

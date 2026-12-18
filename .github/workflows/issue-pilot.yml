@@ -1,0 +1,219 @@
+name: Issue pilot
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - .github/workflows/issue-pilot.yml
+      - .github/issue-pilot/**
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+env:
+  BASE: ${{ github.event.repository.default_branch }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  PILOT_REVIEWER: NaChoFan
+  PYTHONUTF8: '1'
+
+jobs:
+  self-test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python .github/issue-pilot/test_pilot.py -v
+
+  package-check:
+    if: github.event_name == 'pull_request' && github.head_ref == 'codex/setup-issue-pilot' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: project
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Validate Windows package without credentials
+        working-directory: project
+        env:
+          VERSION_ID: setup-check
+          PILOT_PROJECT: src/MsgAgentBridge/MsgAgentBridge.csproj
+        run: ./.github/issue-pilot/build.ps1
+
+  propose:
+    if: >-
+      vars.ISSUE_PILOT_ENABLED == 'true' && github.event.issue.state == 'open' &&
+      ((github.event_name == 'issues' && github.event.issue.user.type == 'User' &&
+        (github.actor == 'NaChoFan' || vars.ISSUE_PILOT_EXTERNAL == 'true')) ||
+       (github.event_name == 'issue_comment' && github.actor == 'NaChoFan' &&
+        startsWith(github.event.comment.body, '/codex')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.context.outputs.number }}
+      sha: ${{ steps.context.outputs.sha }}
+      previous: ${{ steps.context.outputs.previous }}
+      decision: ${{ steps.collect.outputs.decision }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/issue-pilot/pilot.py prepare
+      - if: steps.context.outputs.number
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ steps.context.outputs.sha }}
+          persist-credentials: false
+          path: project
+      - if: steps.context.outputs.number
+        run: |
+          mkdir proposal
+          mv request.json project/.issue-request.json
+      - if: steps.context.outputs.number
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          allow-users: ${{ github.actor }}
+          working-directory: ${{ github.workspace }}/project
+          prompt-file: ${{ github.workspace }}/.github/issue-pilot/prompt.md
+          output-schema-file: ${{ github.workspace }}/.github/issue-pilot/schema.json
+          output-file: ${{ github.workspace }}/proposal/result.json
+          sandbox: workspace-write
+          safety-strategy: drop-sudo
+      - id: collect
+        if: steps.context.outputs.number
+        env:
+          SOURCE: ${{ steps.context.outputs.sha }}
+        run: python .github/issue-pilot/pilot.py collect
+      - if: steps.context.outputs.number
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: proposal-${{ github.run_attempt }}
+          path: proposal/
+          if-no-files-found: error
+          retention-days: 2
+
+  build:
+    needs: propose
+    if: needs.propose.outputs.decision == 'change'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      SOURCE: ${{ needs.propose.outputs.sha }}
+      VERSION_ID: issue-${{ needs.propose.outputs.number }}.${{ github.run_number }}.${{ github.run_attempt }}
+    outputs:
+      artifact: ${{ steps.package.outputs.artifact-url }}
+      tree: ${{ steps.verify.outputs.tree }}
+      tests: ${{ steps.test.outputs.tests }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+          path: project
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: proposal-${{ github.run_attempt }}
+          path: proposal
+      - id: verify
+        run: python .github/issue-pilot/pilot.py verify
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Test and publish Windows x64
+        id: test
+        env:
+          PILOT_PROJECT: src/MsgAgentBridge/MsgAgentBridge.csproj
+          PILOT_CHECK: ''
+        working-directory: project
+        run: |
+          & ../.github/issue-pilot/build.ps1
+      - id: package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: win-x64-${{ env.VERSION_ID }}
+          path: package/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [propose, build]
+    if: >-
+      always() && !cancelled() && needs.propose.result == 'success' &&
+      needs.propose.outputs.number != '' &&
+      (needs.build.result == 'success' || needs.propose.outputs.decision != 'change')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - if: needs.propose.outputs.decision == 'change'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: project
+          ref: ${{ needs.propose.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: proposal-${{ github.run_attempt }}
+          path: proposal
+      - name: Notify owner or publish tested revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.propose.outputs.number }}
+          PREVIOUS: ${{ needs.propose.outputs.previous }}
+          SOURCE: ${{ needs.propose.outputs.sha }}
+          DECISION: ${{ needs.propose.outputs.decision }}
+          BUILD: ${{ needs.build.result }}
+          TREE: ${{ needs.build.outputs.tree }}
+          TESTS: ${{ needs.build.outputs.tests }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+        run: python .github/issue-pilot/pilot.py publish
+
+  failure-note:
+    needs: [propose, build, publish]
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/issue-pilot/pilot.py failed
