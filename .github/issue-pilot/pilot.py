@@ -67,6 +67,38 @@ def target(event, owner, repo):
     return number, text[6:].strip()
 
 
+def discussion(number, prs, event):
+    """Collect authenticated decisions across the issue and its managed PR."""
+    current = event.get("comment")
+    records = {}
+    for thread in [number] + [pr["number"] for pr in prs if managed(pr)]:
+        page = 1
+        while True:
+            comments = api(f"issues/{thread}/comments?per_page=100&page={page}")
+            for c in comments:
+                if current and c["id"] >= current["id"]:
+                    continue
+                user = c["user"]
+                body = (c["body"] or "").strip()
+                if user["type"] == "User" and user["login"] == reviewer() and re.match(r"^/codex(?:\s|$)", body):
+                    records[c["id"]] = dict(thread=thread, decision=body[6:].strip())
+                elif user["type"] == "Bot" and user["login"] == "github-actions[bot]":
+                    records[c["id"]] = dict(thread=thread, reference=body[:3500])
+            if len(comments) < 100:
+                break
+            page += 1
+    return [records[key] for key in sorted(records)]
+
+
+def requirements(body, history, request):
+    # Preserve the original numbered scope even when later replies concern one detail.
+    for text in [body] + [c["decision"] for c in history if "decision" in c] + [request]:
+        ids = re.findall(r"(?m)^[ \t]*(?:[-*][ \t]+)?([1-9]\d{0,2})(?:[、）)]|\.(?!\d))\s*\S", text)
+        if ids:
+            return list(dict.fromkeys(ids))
+    return ["1"]
+
+
 def prepare():
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     owner = env["GITHUB_REPOSITORY_OWNER"]
@@ -77,6 +109,7 @@ def prepare():
     branch = issue_ref(number)
     refs = api(f"git/matching-refs/heads/{branch}")
     head = next((r["object"]["sha"] for r in refs if r["ref"] == "refs/heads/" + branch), "")
+    prs = []
     if head:
         if not event.get("comment"):
             return  # Do not replay an already-published initial delivery.
@@ -85,11 +118,10 @@ def prepare():
             raise ValueError("Closed or unmanaged pull request")
         if not prs and api(f"commits/{head}")["commit"]["message"].splitlines()[0] != subject(number):
             raise ValueError("Branch collision")
-    history = api(f"issues/{number}/comments?per_page=100")
-    context = dict(title=issue["title"], body=(issue["body"] or "")[:12000],
-                   history=[c["body"][:2000] for c in history
-                            if c["user"]["login"] in (reviewer(), "github-actions[bot]")][-6:],
-                   owner_request=request[:6000])
+    history = discussion(number, prs, event)
+    body = issue["body"] or ""
+    context = dict(title=issue["title"], body=body, history=history, owner_request=request,
+                   required_ids=requirements(body, history, request))
     (ROOT / "request.json").write_text(json.dumps(context, ensure_ascii=False), encoding="utf-8")
     output(number=number, sha=head or env["GITHUB_SHA"], previous=head or "new")
 
@@ -104,11 +136,31 @@ def collect():
     result = decision()
     if result["decision"] == "change":
         run("git", "add", "-A", cwd=project)
+        context = json.loads((ROOT / "request.json").read_text(encoding="utf-8"))
+        changed = set(run("git", "diff", "--cached", "--name-only", "-z", env["SOURCE"],
+                          cwd=project).decode().split("\0"))
+        validate_coverage(context["required_ids"], result["items"], changed)
         patch = run("git", "diff", "--cached", "--binary", env["SOURCE"], cwd=project)
         if not 0 < len(patch) <= 300000:
             raise ValueError("Empty or oversized change")
         (DATA / "change.patch").write_bytes(patch)
     output(decision=result["decision"])
+
+
+def validate_coverage(required, items, changed):
+    ids = [item["id"] for item in items]
+    if len(set(ids)) != len(ids) or not set(required).issubset(ids):
+        raise ValueError("Missing or duplicate acceptance items")
+    for item in items:
+        if not all(item[k].strip() for k in ("id", "evidence", "check")):
+            raise ValueError("Missing evidence or verification steps")
+        if item["state"] == "implemented":
+            if not any(path and path in changed and not path.endswith(".md") for path in item["files"]):
+                raise ValueError("Implementation has no matching source change")
+        elif item["state"] not in ("existing", "withdrawn"):
+            raise ValueError("Unresolved requirement")
+    if not any(i["state"] == "implemented" for i in items):
+        raise ValueError("No implemented requirement")
 
 
 def decision():
@@ -157,7 +209,12 @@ def message(result):
     def quote(value):
         text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", value[:2200])
         return "    " + text.replace("@", "＠").replace("\n", "\n    ")
-    return quote(result["summary"]) + "\n\n" + quote(result["details"])
+    sections = [quote(result["summary"]), quote(result["details"])]
+    labels = dict(implemented="已修改，待验收", existing="已有，待核验", withdrawn="维护者已撤回", blocked="待决定")
+    for item in result["items"]:
+        sections.append(quote(f"{item['id']}. {labels[item['state']]} · {item['evidence']}\n"
+                              f"核验方法　{item['check']}"))
+    return "\n\n".join(sections)
 
 
 def publish():
