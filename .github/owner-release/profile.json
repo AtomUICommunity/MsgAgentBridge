@@ -1,0 +1,19 @@
+{
+  "repository": "AtomUICommunity/MsgAgentBridge",
+  "product": "MsgAgentBridge",
+  "initial": "1.0.0",
+  "required": [
+    "releases\\.win-x64\\.json",
+    "MsgAgentBridge-.*-win-x64-full\\.nupkg",
+    "releases\\.osx-x64\\.json",
+    "MsgAgentBridge-.*-osx-x64-full\\.nupkg",
+    "releases\\.osx-arm64\\.json",
+    "MsgAgentBridge-.*-osx-arm64-full\\.nupkg",
+    "releases\\.linux-x64\\.json",
+    "MsgAgentBridge-.*-linux-x64-full\\.nupkg",
+    ".*-win-x64-Setup\\.exe",
+    ".*linux-x64\\.AppImage",
+    ".*osx-arm64-Setup\\.pkg",
+    ".*osx-x64-Setup\\.pkg"
+  ]
+}
