@@ -1,0 +1,127 @@
+name: Release on owner merge
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: ['.github/workflows/owner-release.yml', '.github/owner-release/**']
+  workflow_dispatch: {} # read-only package rehearsal
+
+permissions: {}
+concurrency:
+  group: owner-release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python .github/owner-release/test_control.py -v
+
+  plan:
+    if: >-
+      github.actor_id == '33485438' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && !github.event.forced &&
+         contains(github.event.head_commit.message, '/codex 发布')))
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python .github/owner-release/test_control.py -v
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I .github/owner-release/control.py plan
+
+  package:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: win-x64, runner: windows-2025 }
+          - { rid: osx-x64, runner: macos-15-intel }
+          - { rid: osx-arm64, runner: macos-15 }
+          - { rid: linux-x64, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      RID: ${{ matrix.rid }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Test and package without release credentials
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Path dist-release | Out-Null
+          $project = 'src/MsgAgentBridge/MsgAgentBridge.csproj'
+          $xml = Get-Content $project -Raw
+          if ($xml -notmatch '<Version>[^<]+</Version>') { throw 'Missing project version' }
+          ($xml -replace '<Version>[^<]+</Version>',"<Version>$env:VERSION</Version>") | Set-Content $project -Encoding utf8
+          if ($IsWindows) { dotnet test MsgAgentBridge.slnx -c Release -m:1 }
+          dotnet publish $project -c Release -r $env:RID -p:PublishAot=true -p:BridgeSmokeTest=true --artifacts-path artifacts/verify -o artifacts/smoke
+          if ($IsWindows) { & ./artifacts/smoke/MsgAgentBridge.exe }
+          elseif ($IsLinux) { xvfb-run -a ./artifacts/smoke/MsgAgentBridge }
+          else { & ./artifacts/smoke/MsgAgentBridge }
+          python3 tools/package.py --rid $env:RID --tag "v$env:VERSION"
+          Get-ChildItem "artifacts/aot-releases/$env:VERSION/$env:RID" -File | Where-Object { $_.Name -notlike 'assets.*.json' } | Copy-Item -Destination dist-release
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: delivery-${{ matrix.rid }}-${{ github.run_attempt }}
+          path: dist-release/
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+  release:
+    needs: [plan, package]
+    if: >-
+      github.event_name == 'push' && github.actor_id == '33485438' &&
+      github.ref == 'refs/heads/main' && needs.plan.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: delivery-*-${{ github.run_attempt }}
+          path: packages
+      - name: Verify all assets and publish the exact merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: python -I .github/owner-release/control.py publish
