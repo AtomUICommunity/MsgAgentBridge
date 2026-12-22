@@ -8,3 +8,10 @@
 用简洁中文输出。summary 概括处理结果，details 说明风险、待决定事项或验证范围。items 按 required_ids 的原编号逐项填写，未编号时从 1 开始，额外需求可增加唯一编号。每项 id 为字符串，state 为 implemented（本轮修改）、existing（已核实原有实现）、withdrawn（维护者明确撤回）或 blocked（未完成，必须 ask）。evidence 写明具体入口、符号及行为，files 列出实际相关文件的仓库相对路径，implemented 项必须含本轮变更的源码路径。check 写可复现的操作或测试及预期结果。不要泄露秘密、隐私、内部日志、源码原文、用户提及或外部链接。
 
 仅写修改内容和验收方法，不预报测试状态。实际测试结果由独立构建任务发布。
+
+本仓库补丁限制（提交前逐个核对路径）
+仅限 src、tests 目录下的普通源文件和测试文件，允许的扩展名为 .axaml、.cs、.js、.md。禁止修改隐藏文件、生成文件、密钥、构建发布配置、依赖或工作流。不得新增可执行文件或链接。最多修改 30 个文件，补丁不超过 300000 字节。以下例外仅允许原路径修改已有普通文件，不得新增、移动或删除：
+- src/MsgAgentBridge/Capture/Native/toolbar.py
+- tests/acp_fixture.py
+- tests/loopback.py
+如确需越界，请保持受限文件不变，选择 ask 并列出路径和原因，不要绕过规则或移除测试。

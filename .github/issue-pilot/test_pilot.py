@@ -14,6 +14,10 @@ class PilotTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
         p.ROOT = root
+        self.scope = p.SCOPE
+        override = patch.object(p, "SCOPE", dict(roots=["src", "tests"], extensions=["cs"], scripts=[]))
+        override.start()
+        self.addCleanup(override.stop)
         p.DATA = root / "proposal"
         p.DATA.mkdir()
         self.project = root / "project"
@@ -176,6 +180,59 @@ class PilotTests(unittest.TestCase):
         (folder / "inject.yml").write_bytes(b"unsafe")
         with self.assertRaisesRegex(ValueError, "outside allowed"):
             self.build()
+        lines = Path(p.env["GITHUB_OUTPUT"]).read_text(encoding="utf-8").splitlines()
+        value = next(line.split("=", 1)[1] for line in lines if line.startswith("blocked="))
+        p.env.update(VERIFY="failure", BLOCKED=value, GITHUB_EVENT_PATH=str(p.ROOT / "event.json"))
+        Path(p.env["GITHUB_EVENT_PATH"]).write_text('{"issue":{"number":7}}')
+        p.failed()
+        self.assertIn(".github/inject.yml", self.requests[0][1])
+        self.assertIn("未执行编译", self.requests[0][1])
+
+    def test_script_edit_in_both_checkouts(self):
+        fixture = self.project / "tests" / "acp_fixture.py"
+        fixture.parent.mkdir()
+        fixture.write_bytes(b"# before\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=t@example.org", "commit", "-qm", "fixture")
+        p.env["SOURCE"] = self.git("rev-parse", "HEAD")
+        p.SCOPE["scripts"] = ["tests/acp_fixture.py"]
+        fixture.write_bytes(b"# after\n")
+        self.source.write_bytes(b"// change\n")
+        self.build()
+        p.publish()
+        self.assertEqual(len(self.prs), 1)
+
+    def test_installed_scope(self):
+        with patch.object(p, "SCOPE", self.scope):
+            def check(name, old=b":100644", new=b"100644", status=b"M"):
+                return p.blocked(name, old, new, status)
+            for ext in self.scope["extensions"]:
+                self.assertIsNone(check(self.scope["roots"][0] + "/Example." + ext))
+            for path in self.scope["scripts"]:
+                self.assertIsNone(check(path))
+                self.assertTrue(check(path, b":000000", b"100644", b"A"))
+                self.assertTrue(check(path, b":100644", b"000000", b"D"))
+                self.assertTrue(check(path, new=b"120000"))
+                self.assertTrue(check(path, new=b"100755"))
+            for path in ("tests/other.py", "tests/new.ps1", "src/x.csproj", "src/a/../b.cs",
+                         "src/.env.cs", "src/x.g.cs", "src/a.Designer.cs", "src/secret.js",
+                         "src/appsettings.json", "src/secrets/x.cs", ".github/workflows/a.yml",
+                         "tests/.git/config", "src/build.targets", "tests/token.key", "src/key.pem"):
+                self.assertTrue(check(path), path)
+            self.assertEqual(check("tests/acp_fixture.py") is None, "tests/acp_fixture.py" in self.scope["scripts"])
+
+    def test_failure_comment_is_inert(self):
+        p.env.update(VERIFY="failure", BLOCKED=json.dumps([["type", "tests/@user\n[link](url)" + chr(96)]]))
+        reason = p.failure_reason()
+        self.assertNotIn("@user", reason)
+        self.assertNotIn("[link]", reason)
+        self.assertEqual(reason.count(chr(96)), 2)
+        p.env.update(BLOCKED="not json")
+        self.assertIn("校验失败", p.failure_reason())
+        p.env.update(VERIFY="success", BUILD="failure", TEST="failure")
+        self.assertIn("编译", p.failure_reason())
+        p.env.update(PROPOSE="failure", MODEL="failure")
+        self.assertIn("AI", p.failure_reason())
 
     def test_no_delivery_after_failure(self):
         self.source.write_bytes(b"// change\n")

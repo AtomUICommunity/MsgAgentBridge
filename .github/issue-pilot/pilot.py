@@ -9,6 +9,7 @@ import sys
 env = os.environ
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "proposal"
+SCOPE = {'roots': ['src', 'tests'], 'extensions': ['axaml', 'cs', 'js', 'md'], 'scripts': ['src/MsgAgentBridge/Capture/Native/toolbar.py', 'tests/acp_fixture.py', 'tests/loopback.py']}
 
 
 def run(*args, data=None, cwd=ROOT):
@@ -176,6 +177,41 @@ def decision():
     return result
 
 
+REASONS = {
+    "mode": "仅允许普通文件，禁止可执行位、链接或特殊模式",
+    "path": "目录或文件名不在许可范围内",
+    "protected": "隐藏、生成、敏感或构建相关文件受保护",
+    "type": "该扩展名或脚本路径未获本仓库许可",
+    "edit": "该脚本只能原地修改，不可新增、删除或移动",
+}
+
+
+def blocked(path, old, new, status):
+    if (old not in (b":000000", b":100644") or new not in (b"000000", b"100644")
+            or status not in (b"A", b"M", b"D")):
+        return "mode"
+    parts = path.split("/")
+    if (any(not p or p.startswith(".") or p.endswith((" ", ".")) for p in parts)
+            or path.lower().endswith((".g.cs", ".designer.cs", ".generated.cs"))
+            or any(p.lower() in ("bin", "obj", "node_modules", "secrets", "credentials") for p in parts)
+            or re.fullmatch(r"(?i)(?:secrets?|credentials?|private[-_]?key|appsettings|nuget|package(?:-lock)?)(?:\..*)?", parts[-1])):
+        return "protected"
+    if not (any(path.startswith(root + "/") for root in SCOPE["roots"])
+            and re.fullmatch(r"[\w -][\w ./\-]*\.\w+", path)):
+        return "path"
+    if path in SCOPE["scripts"]:
+        return None if status == b"M" and old == b":100644" and new == b"100644" else "edit"
+    if path.rsplit(".", 1)[1] not in SCOPE["extensions"]:
+        return "type"
+    return None
+
+
+class ScopeError(ValueError):
+    def __init__(self, violations):
+        self.violations = violations
+        super().__init__("Changes outside allowed source and test files: " + json.dumps(violations))
+
+
 def stage(project, build=False):
     """Apply to a fresh checkout. The write-enabled job never checks out the patch."""
     if run("git", "rev-parse", "HEAD", cwd=project).decode().strip() != env["SOURCE"]:
@@ -188,20 +224,24 @@ def stage(project, build=False):
     parts = changes.split(b"\0")[:-1]
     if not 0 < len(parts) <= 60:
         raise ValueError("Expected 1–30 files")
+    violations = []
     for metadata, name in zip(parts[::2], parts[1::2]):
-        path = name.decode("utf-8")
+        path = name.decode("utf-8", errors="replace")
         old, new, _, _, status = metadata.split()
-        if (old not in (b":000000", b":100644") or new not in (b"000000", b"100644")
-                or status not in (b"A", b"M", b"D")
-                or not re.fullmatch(r"(?:(?:src|tests)/[\w -][\w ./\-]*\.(?:cs|axaml|xaml|resx|md|razor|css|ts|js|html)|douyuZB/douyuZB/[\w ./\-]+\.(?:swift|storyboard|xib))", path)
-                or any(p.startswith(".") or p.endswith((" ", ".")) for p in path.split("/"))
-                or path.lower().endswith((".g.cs", ".designer.cs"))):
-            raise ValueError("Changes outside allowed source and test files")
+        reason = blocked(path, old, new, status)
+        if reason:
+            violations.append([reason, path[:240]])
+    if violations:
+        raise ScopeError(violations)
     return run("git", "write-tree", cwd=project).decode().strip()
 
 
 def verify():
-    output(tree=stage(ROOT / "project", build=True))
+    try:
+        output(tree=stage(ROOT / "project", build=True))
+    except ScopeError as exc:
+        output(blocked=json.dumps(exc.violations, ensure_ascii=True))
+        raise
 
 
 def message(result):
@@ -276,10 +316,39 @@ def publish():
     api(f"issues/{pr['number']}/comments", {"body": body})
 
 
+def failure_reason():
+    # Never forward runner logs, tool output or free-form model text to a public thread.
+    if env.get("VERIFY") == "failure":
+        try:
+            rows = json.loads(env.get("BLOCKED", "[]"))
+            details = []
+            for code, path in rows[:30]:
+                safe = re.sub(r"[^\w ./\-]", "?", path[:240])
+                details.append(f"- {REASONS[code]}　" + chr(96) + safe + chr(96))
+            if details:
+                return "补丁文件校验未通过，未执行编译。拦截明细如下。\n\n" + "\n".join(details)
+        except (KeyError, TypeError, ValueError):
+            pass
+        return "补丁应用或校验失败，请核对基准提交、文件数量和补丁大小。"
+    if env.get("PROPOSE") == "failure":
+        if env.get("COLLECT") == "failure":
+            return "补丁收集失败，请检查需求覆盖、修改证据和补丁大小。"
+        if env.get("MODEL") == "failure":
+            return "AI 生成步骤失败，未获得可用方案。"
+        return "读取需求、准备项目或保存方案时失败。"
+    if env.get("BUILD") == "failure":
+        if env.get("TEST") == "failure":
+            return "项目编译、测试或打包命令失败，请查看构建步骤中的第一条错误。"
+        if env.get("PACKAGE") == "failure":
+            return "测试包上传失败。"
+        return "准备构建环境、检出源码或下载补丁时失败。"
+    return "提交分支、创建 PR 或通知时失败，请先检查分支和 PR 状态。"
+
+
 def failed():
     event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     number = int(event["issue"]["number"])
-    api(f"issues/{number}/comments", {"body": f"@{reviewer()} 本轮未能完成交付。"
+    api(f"issues/{number}/comments", {"body": f"@{reviewer()} 本轮未能完成交付。{failure_reason()}\n\n"
         f"[查看失败步骤]({env['RUN_URL']})。排除问题后可用 /codex 重试。"})
 
 
