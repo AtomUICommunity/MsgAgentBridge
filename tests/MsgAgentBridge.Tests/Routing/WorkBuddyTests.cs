@@ -61,6 +61,31 @@ public sealed class WorkBuddyTests
             File.WriteAllText(current, "22.22.2-6");
             var agent = Assert.IsType<AcpAgent>(WorkBuddyClient.FromDesktop(app, home, null));
             Assert.True(agent.IsAvailable);
+            var start = agent.CreateStartInfo(new Project("项目", home));
+            Assert.Equal(runtime, start.FileName);
+            Assert.Equal(home, start.WorkingDirectory);
+            Assert.Equal(Path.Join(cli, "bin", "codebuddy"), Path.GetFullPath(start.ArgumentList[0]));
+            Assert.Equal(new[] { "--serve", "--acp", "--host", "127.0.0.1", "--auth", "password" },
+                start.ArgumentList.Skip(1));
+            Assert.Equal("1", start.Environment["CODEBUDDY_FORCE_LITE_WB_BUNDLE"]);
+            Assert.Equal(data, start.Environment["WORKBUDDY_CONFIG_DIR"]);
+            Assert.True(agent.HasStartupBanner);
+            Assert.True(agent.AllowStringIds);
+            Assert.Equal(TimeSpan.FromSeconds(30), agent.SetupTimeout);
+            foreach (var entry in new[] { "codebuddy-headless.js", "codebuddy.js" })
+            {
+                var bundle = Path.Join(cli, "dist", entry);
+                File.WriteAllText(bundle, "");
+                var full = Assert.IsType<AcpAgent>(WorkBuddyClient.FromDesktop(app, home, null));
+                var direct = full.CreateStartInfo(new Project("项目", home));
+                Assert.Equal(new[] { start.ArgumentList[0], "--acp" }, direct.ArgumentList);
+                Assert.False(direct.Environment.ContainsKey("CODEBUDDY_FORCE_LITE_WB_BUNDLE"));
+                Assert.Equal(data, direct.Environment["WORKBUDDY_CONFIG_DIR"]);
+                Assert.Equal(Path.Join(cli, "product.json"), Path.GetFullPath(direct.Environment["ACC_PRODUCT_CONFIG_PATH"]!));
+                Assert.False(full.HasStartupBanner);
+                Assert.Equal(agent.SetupTimeout, full.SetupTimeout);
+                File.Delete(bundle);
+            }
             var first = Directory.CreateDirectory(Path.Join(data, "projects", "one"));
             var second = Directory.CreateDirectory(Path.Join(data, "projects", "two"));
             var id = Guid.NewGuid().ToString();
@@ -84,6 +109,18 @@ public sealed class WorkBuddyTests
         }
     }
 
+    private static AcpAgent Fixture(string root, string mode, Func<Project> owner, TimeSpan? setupTimeout = null) =>
+        new("WorkBuddy", () => new ProcessStartInfo(Environment.GetEnvironmentVariable("BRIDGE_PYTHON")!)
+        {
+            ArgumentList = { "-I", Environment.GetEnvironmentVariable("BRIDGE_ACP_FIXTURE")!, root, mode }
+        }, "fixture")
+        {
+            LocalSessions = _ => [(owner(), new Conversation("本地会话", "right"))],
+            HasStartupBanner = true,
+            AllowStringIds = true,
+            SetupTimeout = setupTimeout ?? TimeSpan.FromSeconds(10)
+        };
+
     /// <summary>用协议替身验证无 session/list 的桌面服务、启动横幅、图文投递和发送前重新核对目录。</summary>
     /// <returns>完成新建、恢复和目录变更后的拒发检查。</returns>
     [LoopbackFact]
@@ -93,15 +130,80 @@ public sealed class WorkBuddyTests
         var project = new Project("测试", root);
         var owner = project;
         var thread = new Conversation("本地会话", "right");
-        var agent = new AcpAgent("WorkBuddy", () => new ProcessStartInfo(Environment.GetEnvironmentVariable("BRIDGE_PYTHON")!)
-        {
-            ArgumentList = { "-I", Environment.GetEnvironmentVariable("BRIDGE_ACP_FIXTURE")!, root, "workbuddy" }
-        }, "fixture") { LocalSessions = _ => [(owner, thread)], HasStartupBanner = true };
+        var agent = Fixture(root, "workbuddy", () => owner);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var draft = new Forward(project, thread, "模拟资料", "摘要", [[1]]);
         Assert.Equal("right", await agent.SendAsync(draft, timeout.Token));
         Assert.Equal("created", await agent.SendAsync(draft with { Target = new("新建") }, timeout.Token));
+        Assert.Equal("right", await Fixture(root, "workbuddy-quiet", () => owner).SendAsync(draft, timeout.Token));
         owner = new Project("其他", Path.Join(root, "other"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => agent.SendAsync(draft, timeout.Token));
+    }
+
+    /// <summary>初始化、建会、恢复分别超时，进程不关闭输出管道时也必须退出等待，且不能提交任务。</summary>
+    [LoopbackFact]
+    public async Task StopsUnresponsiveSetupAtEachStage()
+    {
+        var root = Environment.GetEnvironmentVariable("BRIDGE_TEST_HOME")!;
+        var project = new Project("测试", root);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        foreach (var (method, stage) in new[] { ("initialize", "握手"), ("session/new", "新建"), ("session/load", "恢复") })
+        {
+            var agent = Fixture(root, "workbuddy-stall-" + method, () => project, TimeSpan.FromSeconds(2));
+            var target = new Conversation("测试", method == "session/load" ? "right" : null);
+            var draft = new Forward(project, target, "样例", "", []);
+            var error = await Assert.ThrowsAsync<TimeoutException>(() => agent.SendAsync(draft, limit.Token).WaitAsync(limit.Token));
+            Assert.Contains(stage, error.Message);
+            Assert.Contains("未发送任务", error.Message);
+        }
+    }
+
+    /// <summary>图文写入被管道阻塞时应回收子进程，不能宣称未发送或自动重试。</summary>
+    [LoopbackFact]
+    public async Task StopsBlockedImageWrite()
+    {
+        var root = Environment.GetEnvironmentVariable("BRIDGE_TEST_HOME")!;
+        var project = new Project("测试", root);
+        var agent = Fixture(root, "workbuddy-block-write", () => project, TimeSpan.FromSeconds(2));
+        var draft = new Forward(project, new("新建"), "样例", "", [new byte[4 * 1024 * 1024]]);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.SendAsync(draft, limit.Token).WaitAsync(limit.Token));
+        Assert.IsType<TimeoutException>(error.InnerException);
+        Assert.Contains("写入超时", error.Message);
+        Assert.Contains("避免重复发送", error.Message);
+    }
+
+    /// <summary>从界面命令发起发送，只有完成回包可以清空预览。写入后停止等待须保留草稿并提示核对。</summary>
+    [LoopbackFact]
+    public async Task StopsPendingPromptWithoutClaimingSuccess()
+    {
+        var root = Environment.GetEnvironmentVariable("BRIDGE_TEST_HOME")!;
+        var agent = Fixture(root, "workbuddy-pending", () => new Project("测试", root));
+        using var vm = new MainViewModel([agent], new SimulatedDesktop()) { Quote = "样例", Instruction = "整理" };
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await vm.RefreshCommand.ExecuteAsync(null);
+        vm.SelectedProject = Assert.Single(vm.Projects);
+        while (vm.Loading) await Task.Delay(10, limit.Token);
+        vm.SelectedConversation = vm.Conversations[0];
+        var updated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(vm.Status) && vm.Status.Contains("已返回会话更新")) updated.TrySetResult();
+        };
+        var sending = vm.SendCommand.ExecuteAsync(null);
+        await updated.Task.WaitAsync(limit.Token);
+        Assert.True(vm.Busy);
+        Assert.True(vm.CanStopSending);
+        Assert.False(vm.SendCommand.CanExecute(null));
+        await vm.StopSendingCommand.ExecuteAsync(null).WaitAsync(limit.Token);
+        await sending.WaitAsync(limit.Token);
+        Assert.False(vm.Busy);
+        Assert.False(vm.CanStopSending);
+        Assert.Empty(vm.Receipt);
+        Assert.Equal("样例", vm.Quote);
+        Assert.Equal("整理", vm.Instruction);
+        Assert.Contains("未确认完成", vm.Status);
+        Assert.Contains("created", vm.Status);
+        Assert.Contains("避免重复发送", vm.Status);
     }
 }

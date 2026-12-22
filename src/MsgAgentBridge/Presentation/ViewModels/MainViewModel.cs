@@ -16,6 +16,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Func<Uri, Task<bool>>? openThread;
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? query;
+    private CancellationTokenSource? sending;
     private IAgent? selectedAgent;
     private Project? selectedProject;
 
@@ -100,6 +101,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string instruction = "";
     [ObservableProperty] private string status = "仅在你点击粘贴或导入时读取内容。";
     [ObservableProperty] private bool busy;
+    [ObservableProperty] private bool canStopSending;
     [ObservableProperty] private bool loading;
     [ObservableProperty] private bool floating = OperatingSystem.IsWindows();
     [ObservableProperty] private string receipt = "";
@@ -381,6 +383,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Pictures.Clear();
     }
 
+    /// <summary>只结束本次等待及专用进程，不能撤回客户端已经收到的请求。</summary>
+    [RelayCommand]
+    private async Task StopSendingAsync()
+    {
+        if (sending is not { } current) return;
+        CanStopSending = false;
+        Status = "正在停止等待，请核对目标对话…";
+        await current.CancelAsync();
+    }
+
     /// <summary>点击发送时校验目标并提交当前图文。提交失败保留草稿，支持接收回执的客户端无需等待回答。</summary>
     [RelayCommand]
     private async Task SendAsync()
@@ -413,8 +425,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
         Busy = true;
 
-        Status = agent.Manual ? "正在复制文本…" : agent.DesktopQueue
-            ? $"正在核对目标并提交给 {agent.Name}…" : $"等待 {agent.Name} 完成，请保持程序运行…";
+        Status = agent.Manual ? "正在复制文本…" : agent.DesktopQueue ? $"正在核对目标并提交给 {agent.Name}…" :
+            agent is ICancelableAgent ? $"正在连接 {agent.Name}…" : $"等待 {agent.Name} 完成，请保持程序运行…";
         Receipt = "";
         ReceiptLink = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -427,7 +439,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Status = await agent.SendAsync(draft, timeout.Token);
                 return;
             }
-            var id = await Task.Run(() => agent.SendAsync(draft, timeout.Token));
+            string id;
+            if (agent is ICancelableAgent cancelable)
+            {
+                sending = timeout;
+                CanStopSending = true;
+                var progress = new Progress<string>(message =>
+                {
+                    if (sending == timeout && !timeout.IsCancellationRequested) Status = message;
+                });
+                try
+                {
+                    id = await Task.Run(() => cancelable.SendAsync(draft, timeout.Token, progress));
+                }
+                finally
+                {
+                    sending = null;
+                    CanStopSending = false;
+                }
+            }
+            else id = await Task.Run(() => agent.SendAsync(draft, timeout.Token));
             if (agent.DesktopQueue)
             {
                 // 入队已确认。打开失败也不能再发同一批内容，保留直达原对话的链接供用户重试。

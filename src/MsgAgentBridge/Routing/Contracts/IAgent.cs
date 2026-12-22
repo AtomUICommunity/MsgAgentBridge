@@ -43,3 +43,9 @@ public interface IAgent
     /// <returns>最终线程标识。</returns>
     Task<string> SendAsync(Forward draft, CancellationToken token);
 }
+
+/// <summary>支持在发送期间报告进度并由用户停止等待的客户端。停止等待无法撤回已交付的内容。</summary>
+internal interface ICancelableAgent : IAgent
+{
+    Task<string> SendAsync(Forward draft, CancellationToken token, IProgress<string>? progress);
+}
