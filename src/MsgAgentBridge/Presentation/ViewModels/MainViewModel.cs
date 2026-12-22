@@ -19,6 +19,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? sending;
     private IAgent? selectedAgent;
     private Project? selectedProject;
+    private Conversation? selectedConversation;
 
     /// <summary>悬浮按钮在当前批次提取过程中提供取消入口并显示已核实数量。</summary>
     [ObservableProperty]
@@ -35,7 +36,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         Agents = agents;
         this.importer = importer;
-        LocalFiles.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasLocalFiles));
+        Pictures.CollectionChanged += (_, _) => NotifySendStateChanged();
+        LocalFiles.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasLocalFiles));
+            NotifySendStateChanged();
+        };
         this.openThread = openThread;
         selectedAgent = agents.FirstOrDefault(agent => agent.IsAvailable);
     }
@@ -58,6 +64,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Receipt = "";
                 ReceiptLink = null;
                 _ = LoadAsync(null);
+                NotifySendStateChanged();
             }
         }
     }
@@ -81,7 +88,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         get => selectedProject;
         set
         {
-            if (SetProperty(ref selectedProject, value)) _ = LoadAsync(value, false);
+            if (!SetProperty(ref selectedProject, value)) return;
+            _ = LoadAsync(value, false);
+            NotifySendStateChanged();
+        }
+    }
+
+    /// <summary>只有当前列表里的选项才代表明确选择。不同项目的「新建」记录值相同，不能沿用。</summary>
+    public Conversation? SelectedConversation
+    {
+        get => selectedConversation;
+        set
+        {
+            if (value != null && !Conversations.Any(item => ReferenceEquals(item, value))) value = null;
+            if (!SetProperty(ref selectedConversation, value)) return;
+            OnPropertyChanged(nameof(AgentHint));
+            NotifySendStateChanged();
         }
     }
 
@@ -96,7 +118,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private IReadOnlyList<Project> projects = [];
     [ObservableProperty] private IReadOnlyList<Conversation> conversations = [];
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(AgentHint))] private Conversation? selectedConversation;
     [ObservableProperty] private string quote = "";
     [ObservableProperty] private string instruction = "";
     [ObservableProperty] private string status = "仅在你点击粘贴或导入时读取内容。";
@@ -106,6 +127,55 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool floating = OperatingSystem.IsWindows();
     [ObservableProperty] private string receipt = "";
     [ObservableProperty] private Uri? receiptLink;
+
+    /// <summary>按钮和命令共用投递前置条件。加载和发送期间保留原有进度提示。</summary>
+    public bool CanSend => !Busy && !Loading && SendBlockReason == null;
+
+    /// <summary>在按钮旁提示缺少的操作，避免被粘贴或列表加载的状态消息覆盖。</summary>
+    public string? SendHint => Busy || Loading ? null : SendBlockReason ??
+        (NeedsThread && SelectedConversation is { Id: null } ? "点击「发送」将在当前项目中新建对话。" : null);
+
+    private string? SendBlockReason
+    {
+        get
+        {
+            if (SelectedAgent is not { } agent) return "请选择 AI 客户端。";
+            if (!agent.IsAvailable) return $"未检测到 {agent.Name}，请检查安装或选择其他客户端。";
+            if (HasLocalFiles && !agent.DesktopQueue)
+                return "本机文件引用仅支持 Codex，请切换客户端或移除文件引用。";
+            if (agent.Manual && Pictures.Count > 0)
+                return "手动交接只支持文本，请移除图片或选择可直接接收图片的 Agent。";
+            if (agent.RequiresProject && (SelectedProject == null || !Projects.Contains(SelectedProject)))
+                return agent.Manual ? "请选择要打开的目录。" : "请先选择项目或目录。";
+            if (!agent.Manual && (SelectedConversation == null || !Conversations.Contains(SelectedConversation)))
+                return Conversations.Count switch
+                {
+                    0 => "未能加载对话，请刷新后重试。",
+                    1 => "请在对话列表中选择「在此项目中新建对话」。",
+                    _ => "请选择已有对话或新建对话。"
+                };
+            if (string.IsNullOrWhiteSpace(Quote) && Pictures.Count == 0 && !HasLocalFiles)
+                return "请先添加聊天内容。";
+            return null;
+        }
+    }
+
+    private void NotifySendStateChanged()
+    {
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(SendHint));
+        SendCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnBusyChanged(bool value) => NotifySendStateChanged();
+    partial void OnLoadingChanged(bool value) => NotifySendStateChanged();
+    partial void OnQuoteChanged(string value) => NotifySendStateChanged();
+    partial void OnProjectsChanged(IReadOnlyList<Project> value) => NotifySendStateChanged();
+    partial void OnConversationsChanged(IReadOnlyList<Conversation> value)
+    {
+        SelectedConversation = null;
+        NotifySendStateChanged();
+    }
 
     /// <summary>刷新当前客户端的项目列表，避免沿用旧的投递目标。</summary>
     [RelayCommand]
@@ -394,29 +464,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>点击发送时校验目标并提交当前图文。提交失败保留草稿，支持接收回执的客户端无需等待回答。</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task SendAsync()
     {
         if (Busy || Loading) return;
-        if (string.IsNullOrWhiteSpace(Quote) && Pictures.Count == 0 && LocalFiles.Count == 0) { Status = "请先添加聊天内容。"; return; }
-        if (SelectedAgent is not { } agent) return;
-        // 本机路径可能包含账号信息，不能在切换到其它客户端后随聊天文本带出。
-        if (LocalFiles.Count != 0 && !agent.DesktopQueue)
-        {
-            Status = "本机文件引用仅支持 Codex，请切换客户端或移除文件引用。";
-            return;
-        }
-        if (agent.Manual && Pictures.Count > 0)
-        {
-            Status = "手动交接只支持文本，请移除图片或选择可直接接收图片的 Agent。";
-            return;
-        }
-        if (agent.RequiresProject && (SelectedProject == null || !Projects.Contains(SelectedProject)) ||
-            !agent.Manual && (SelectedConversation == null || !Conversations.Contains(SelectedConversation)))
-        {
-            Status = agent.Manual ? "请选择要打开的目录。" : "请选择项目及目标对话。";
-            return;
-        }
+        // 直接调用 ExecuteAsync 也要校验，不能绕过按钮状态或把本机路径交给其他客户端。
+        if (SendBlockReason is { } reason) { Status = reason; return; }
+        var agent = SelectedAgent!;
         var project = SelectedProject ?? new Project("手动选择", "");
         var target = agent.Manual ? new Conversation("在目标客户端手动选择对话") : SelectedConversation!;
         var draft = new Forward(project, target, Quote, Instruction, Pictures.Select(p => p.Bytes).ToArray())

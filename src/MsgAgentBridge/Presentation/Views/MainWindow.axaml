@@ -204,7 +204,7 @@
                 </ComboBox.ItemTemplate>
               </ComboBox>
               <TextBlock Text="对话" Classes="label" Margin="0,8,0,0" IsVisible="{Binding NeedsThread}"/>
-              <ComboBox ItemsSource="{Binding Conversations}" SelectedItem="{Binding SelectedConversation}"
+              <ComboBox x:Name="ConversationPicker" ItemsSource="{Binding Conversations}" SelectedItem="{Binding SelectedConversation, Mode=TwoWay}"
                         IsVisible="{Binding NeedsThread}" IsEnabled="{Binding !Loading}" PlaceholderText="选择对话或新建">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="model:Conversation">
@@ -220,14 +220,14 @@
             </StackPanel>
           </ScrollViewer>
           <StackPanel Grid.Row="1" Spacing="8">
+            <TextBlock Classes="hint" Text="{Binding SendHint}" HorizontalAlignment="Center"
+                       IsVisible="{Binding SendHint, Converter={x:Static ObjectConverters.IsNotNull}}"/>
             <ProgressBar IsVisible="{Binding Busy}" IsIndeterminate="True" Height="3"/>
             <Button Content="停止等待" Height="44" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                     ToolTip.Tip="结束本次连接，已提交的任务可能仍会执行。请核对对话后再发送。"
                     IsVisible="{Binding CanStopSending}" Command="{Binding StopSendingCommand}"/>
-            <Grid IsEnabled="{Binding !Busy}" IsVisible="{Binding !CanStopSending}">
-              <ui:Button x:Name="SendButton" Content="{Binding SendLabel}" ButtonType="Primary" Height="44" HorizontalAlignment="Stretch"
-                         Command="{Binding SendCommand}" IsEnabled="{Binding !Loading}"/>
-            </Grid>
+            <ui:Button x:Name="SendButton" Content="{Binding SendLabel}" ButtonType="Primary" Height="44" HorizontalAlignment="Stretch"
+                       IsVisible="{Binding !CanStopSending}" Command="{Binding SendCommand}" IsEnabled="{Binding CanSend}"/>
           </StackPanel>
         </Grid>
       </Border>

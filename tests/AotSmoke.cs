@@ -2,6 +2,8 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Threading;
+using MsgAgentBridge.Acp.Services;
 using MsgAgentBridge.Capture.Services;
 using MsgAgentBridge.Codex.Services;
 using MsgAgentBridge.Presentation.ViewModels;
@@ -66,6 +68,7 @@ internal static class AotSmoke
             if (OperatingSystem.IsWindows() && !Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(content)
                 .OfType<TextBlock>().Any(item => item.IsVisible && item.Text == vm.LocalFiles[0].FullName))
                 throw new InvalidOperationException("文件路径预览绑定失效。");
+            if (OperatingSystem.IsWindows()) CheckConversationPicker(owner, draft);
             owner.Close();
             Console.WriteLine("AtomUI OK");
             return 0;
@@ -74,6 +77,38 @@ internal static class AotSmoke
         {
             Console.Error.WriteLine(error);
             return 1;
+        }
+    }
+
+    /// <summary>在实际窗口中切换下拉项，核对双向绑定与按钮状态，不启动外部进程。</summary>
+    private static void CheckConversationPicker(MainWindow owner, Forward draft)
+    {
+        var agent = new AcpAgent("WorkBuddy", () => throw new InvalidOperationException("不应自动发送。"), "fixture")
+        {
+            LocalSessions = _ => [(draft.Project, new Conversation("已有对话", "existing"))]
+        };
+        using var vm = new MainViewModel([agent], new DesktopImporter(owner)) { Quote = draft.Quote };
+        owner.DataContext = vm;
+        vm.Projects = [draft.Project];
+        vm.SelectedProject = draft.Project;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (vm.Loading)
+        {
+            limit.Token.ThrowIfCancellationRequested();
+            Dispatcher.UIThread.RunJobs();
+            Thread.Sleep(10);
+        }
+        Dispatcher.UIThread.RunJobs();
+        var picker = owner.FindControl<ComboBox>("ConversationPicker") ?? throw new InvalidOperationException("缺少对话列表。");
+        var button = owner.FindControl<Control>("SendButton") ?? throw new InvalidOperationException("缺少发送按钮。");
+        if (picker.SelectedIndex != -1 || button.IsEnabled) throw new InvalidOperationException("未选对话时应禁用发送。");
+        foreach (int index in new[] { 0, -1, 1, -1 })
+        {
+            picker.SelectedIndex = index;
+            Dispatcher.UIThread.RunJobs();
+            var target = index < 0 ? null : vm.Conversations[index];
+            if (!ReferenceEquals(target, vm.SelectedConversation) || button.IsEnabled != (index >= 0))
+                throw new InvalidOperationException("对话选择与发送按钮状态不一致。");
         }
     }
 }

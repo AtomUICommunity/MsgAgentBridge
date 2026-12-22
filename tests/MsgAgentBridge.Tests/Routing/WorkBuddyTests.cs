@@ -116,7 +116,7 @@ public sealed class WorkBuddyTests
         }, "fixture")
         {
             LocalSessions = _ => [(owner(), new Conversation("本地会话", "right"))],
-            HasStartupBanner = true,
+            HasStartupBanner = mode != "workbuddy-text",
             AllowStringIds = true,
             SetupTimeout = setupTimeout ?? TimeSpan.FromSeconds(10)
         };
@@ -138,6 +138,36 @@ public sealed class WorkBuddyTests
         Assert.Equal("right", await Fixture(root, "workbuddy-quiet", () => owner).SendAsync(draft, timeout.Token));
         owner = new Project("其他", Path.Join(root, "other"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => agent.SendAsync(draft, timeout.Token));
+    }
+
+    /// <summary>通过发送命令走完整的文字投递流程，区分新建、恢复及完成后的未选择状态。</summary>
+    [LoopbackFact]
+    public async Task SendsTextToExplicitNewAndExistingSessions()
+    {
+        var root = Environment.GetEnvironmentVariable("BRIDGE_TEST_HOME")!;
+        var agent = Fixture(root, "workbuddy-text", () => new Project("测试", root));
+        using var vm = new MainViewModel([agent], new SimulatedDesktop());
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await vm.RefreshCommand.ExecuteAsync(null).WaitAsync(limit.Token);
+        vm.SelectedProject = Assert.Single(vm.Projects);
+        while (vm.Loading) await Task.Delay(10, limit.Token);
+        foreach (var (index, expected) in new[] { (0, "created"), (1, "right") })
+        {
+            vm.Quote = "text-" + expected;
+            Assert.Null(vm.SelectedConversation);
+            Assert.False(vm.CanSend);
+            Assert.False(vm.SendCommand.CanExecute(null));
+            vm.SelectedConversation = vm.Conversations[index];
+            Assert.True(vm.CanSend);
+            Assert.True(vm.SendCommand.CanExecute(null));
+            await vm.SendCommand.ExecuteAsync(null).WaitAsync(limit.Token);
+            Assert.EndsWith(expected, vm.Receipt);
+            Assert.Empty(vm.Quote);
+            Assert.Null(vm.SelectedConversation);
+            Assert.False(vm.Busy);
+            Assert.False(vm.CanStopSending);
+            Assert.False(vm.SendCommand.CanExecute(null));
+        }
     }
 
     /// <summary>初始化、建会、恢复分别超时，进程不关闭输出管道时也必须退出等待，且不能提交任务。</summary>
@@ -202,6 +232,8 @@ public sealed class WorkBuddyTests
         Assert.Empty(vm.Receipt);
         Assert.Equal("样例", vm.Quote);
         Assert.Equal("整理", vm.Instruction);
+        Assert.True(vm.CanSend);
+        Assert.True(vm.SendCommand.CanExecute(null));
         Assert.Contains("未确认完成", vm.Status);
         Assert.Contains("created", vm.Status);
         Assert.Contains("避免重复发送", vm.Status);

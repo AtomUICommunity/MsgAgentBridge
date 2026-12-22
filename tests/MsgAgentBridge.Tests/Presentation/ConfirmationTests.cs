@@ -40,6 +40,8 @@ public sealed class ConfirmationTests
         await vm.FromToolbarAsync(123);
         Assert.True(vm.ChoosingImport);
         Assert.True(vm.Busy);
+        Assert.False(vm.CanSend);
+        Assert.False(vm.SendCommand.CanExecute(null));
         Assert.Equal("旧内容", vm.Quote);
         await vm.SendCommand.ExecuteAsync(null);
         await vm.PasteCommand.ExecuteAsync(null);
@@ -54,6 +56,7 @@ public sealed class ConfirmationTests
         Assert.Equal("任务", vm.Instruction);
         Assert.Same(project, vm.SelectedProject);
         Assert.Same(conversation, vm.SelectedConversation);
+        Assert.True(vm.SendCommand.CanExecute(null));
     }
 
     /// <summary>合并超限时不能追加，取消不改草稿，再次转发可选择替换。</summary>
@@ -152,6 +155,75 @@ public sealed class ConfirmationTests
         while (vm.Loading) await Task.Delay(10, timeout.Token);
     }
 
+    /// <summary>按钮与命令同步响应选择、输入和清空。新建须明确选择，切换项目后不能复用旧选项。</summary>
+    [Fact]
+    public async Task SendRequiresCurrentChoiceAndContent()
+    {
+        var desktop = new SimulatedDesktop();
+        using var vm = new MainViewModel([desktop], desktop) { Quote = "待发送" };
+        await vm.RefreshCommand.ExecuteAsync(null);
+        Assert.False(vm.CanSend);
+        Assert.False(vm.SendCommand.CanExecute(null));
+        Assert.Contains("项目", vm.SendHint);
+        vm.SelectedProject = vm.Projects[0];
+        await Ready(vm);
+        Assert.False(vm.SendCommand.CanExecute(null));
+        Assert.Contains("新建对话", vm.SendHint);
+        await vm.SendCommand.ExecuteAsync(null);
+        Assert.Equal(vm.SendHint, vm.Status);
+
+        bool? button = null, command = null;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.CanSend)) button = vm.CanSend;
+        };
+        vm.SendCommand.CanExecuteChanged += (_, _) => command = vm.SendCommand.CanExecute(null);
+        var create = vm.Conversations[0];
+        vm.SelectedConversation = create;
+        Assert.True(button);
+        Assert.True(command);
+        Assert.Contains("新建对话", vm.SendHint);
+        vm.Quote = "  ";
+        Assert.False(button);
+        Assert.False(command);
+        Assert.Contains("聊天内容", vm.SendHint);
+        vm.Quote = "待发送";
+        Assert.True(command);
+        vm.SelectedConversation = null;
+        Assert.False(button);
+        Assert.False(command);
+        vm.SelectedConversation = vm.Conversations[1];
+        Assert.True(button);
+        Assert.True(command);
+        Assert.Null(vm.SendHint);
+
+        vm.SelectedProject = vm.Projects[1];
+        await Ready(vm);
+        Assert.False(vm.SendCommand.CanExecute(null));
+        Assert.Equal(create, vm.Conversations[0]);
+        vm.SelectedConversation = create;
+        Assert.Null(vm.SelectedConversation);
+        Assert.False(vm.CanSend);
+        await vm.SendCommand.ExecuteAsync(null);
+        Assert.Empty(desktop.Pending);
+        Assert.Equal("待发送", vm.Quote);
+        vm.Conversations = [vm.Conversations[0]];
+        Assert.False(vm.CanSend);
+        Assert.Contains("在此项目中新建对话", vm.SendHint);
+        vm.SelectedConversation = vm.Conversations[0];
+        Assert.True(vm.CanSend);
+        vm.Loading = true;
+        Assert.False(vm.SendCommand.CanExecute(null));
+        await vm.SendCommand.ExecuteAsync(null);
+        vm.Loading = false;
+        Assert.True(vm.SendCommand.CanExecute(null));
+        await vm.RefreshCommand.ExecuteAsync(null);
+        Assert.False(vm.CanSend);
+        Assert.False(vm.SendCommand.CanExecute(null));
+        Assert.Null(vm.SelectedConversation);
+        Assert.Empty(desktop.Pending);
+    }
+
     /// <summary>未明确触发不得读取剪贴板，选择目标不会自动发送，成功后清空输入。</summary>
     [Fact]
     public async Task NoImplicitReadOrSend()
@@ -234,8 +306,10 @@ public sealed class ConfirmationTests
 
         vm.SelectedAgent = manual;
         await Ready(vm);
+        Assert.False(vm.CanSend);
         vm.Quote = "第二条";
         Assert.Equal("复制文本", vm.SendLabel);
+        Assert.True(vm.SendCommand.CanExecute(null));
         Assert.Null(copied);
         await vm.SendCommand.ExecuteAsync(null);
         Assert.Contains("第二条", copied);
@@ -271,6 +345,7 @@ public sealed class ConfirmationTests
         Assert.Contains(opens ? "继续对话" : "勿重复发送", vm.Status);
         Assert.Empty(vm.Quote);
         Assert.Null(vm.SelectedConversation);
+        Assert.False(vm.SendCommand.CanExecute(null));
         var expected = new Uri($"codex://threads/{id}");
         Assert.Equal(expected, Assert.Single(links));
         Assert.Equal(expected, vm.ReceiptLink);
@@ -299,6 +374,8 @@ public sealed class ConfirmationTests
         Assert.Equal("a-t", Assert.Single(desktop.Pending).Target.Id);
         Assert.Equal("模拟消息", vm.Quote);
         Assert.False(vm.Busy);
+        Assert.True(vm.CanSend);
+        Assert.True(vm.SendCommand.CanExecute(null));
         Assert.Empty(vm.Receipt);
     }
 }

@@ -7,7 +7,7 @@ import time
 root, mode = sys.argv[1:]
 session = None
 desktop = mode.startswith("workbuddy")
-if desktop and mode != "workbuddy-quiet":
+if desktop and mode not in ("workbuddy-quiet", "workbuddy-text"):
     print("  WorkBuddy HTTP Server", flush=True)
 
 
@@ -58,7 +58,11 @@ for message in sys.stdin:
             send({"method": "session/update", "params": {"sessionId": session}})
             time.sleep(30)
             break
-        if mode != "basic":
+        if mode == "workbuddy-text":
+            assert len(args["prompt"]) == 1
+            quoted = json.loads(args["prompt"][0]["text"].splitlines()[-1])
+            assert quoted["quotedChat"] == "text-" + session
+        elif mode != "basic":
             assert args["prompt"][1]["type"] == "image"
         send({"method": "session/update", "params": {"sessionId": session}})
         send({"method": "session/request_permission", "id": 992, "params": {"sessionId": session}})
