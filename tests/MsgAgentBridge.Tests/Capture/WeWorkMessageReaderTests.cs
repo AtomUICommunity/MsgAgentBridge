@@ -1,5 +1,7 @@
 using System.Text;
 using MsgAgentBridge.Capture.Services;
+using MsgAgentBridge.Presentation.ViewModels;
+using MsgAgentBridge.Tests.Presentation;
 using Xunit;
 
 namespace MsgAgentBridge.Tests.Capture;
@@ -64,6 +66,59 @@ public sealed class WeWorkMessageReaderTests
     /// <summary>把记录列表装进集合容器。真实数据里每条记录是容器下的一个 <c>#1</c> 子消息。</summary>
     private static byte[] Collection(params byte[][] records) =>
         Join(VarintField(7, (ulong)records.Length), BytesField(8, Join(records.Select(record => BytesField(1, record)).ToArray())));
+
+    /// <summary>复制版本已变化但私有数据尚未就绪时，等待同一客户端写完，再核对悬浮入口的实际预览。</summary>
+    [Fact]
+    public async Task DelayedPrivateFormatReachesToolbarPreview()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        int polls = 0, reads = 0;
+        var payload = Archive(Collection(Record("甲", 1_700_000_001, Content("第一条", false)),
+            Record("乙", 1_700_000_002, Content("第二条", true))));
+        var batch = MultiSelectCopy.WaitForWeWork(7, 12,
+            () => ++polls == 1 ? (7u, 12, true) : (8u, 12, true),
+            stamp =>
+            {
+                Assert.Equal(8u, stamp);
+                return ++reads == 1 ? null : payload;
+            }, default);
+        var desktop = new SimulatedDesktop();
+        using var vm = new MainViewModel([desktop], desktop);
+        await vm.FromToolbarAsync(0, batch);
+        Assert.Contains("甲：第一条", vm.Quote);
+        Assert.Contains("乙：第二条", vm.Quote);
+        Assert.Equal(2, reads);
+        Assert.Equal(0, desktop.Reads);
+    }
+
+    /// <summary>等待期间若前台窗口或剪贴板持有者发生变化，不能再接收随后出现的数据。</summary>
+    [Theory]
+    [InlineData(99, true)]
+    [InlineData(12, false)]
+    public void StopsWaitingWhenSourceChanges(int owner, bool current)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        int reads = 0;
+        var result = MultiSelectCopy.WaitForWeWork(7, 12,
+            () => reads == 0 ? (8u, 12, true) : (9u, owner, current),
+            _ => { reads++; return null; }, default);
+        Assert.Null(result);
+        Assert.Equal(1, reads);
+    }
+
+    /// <summary>读到消息后仍需复核版本，期间发生新的复制时丢弃这批数据。</summary>
+    [Fact]
+    public void RejectsClipboardReplacementDuringRead()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        uint version = 8;
+        var result = MultiSelectCopy.WaitForWeWork(7, 12, () => (version, 12, true), _ =>
+        {
+            version++;
+            return Archive(Collection(Record("甲", 1_700_000_001, Content("过期消息", false))));
+        }, default);
+        Assert.Null(result);
+    }
 
     /// <summary>每条勾选消息都要还原出发送者、时间和正文，且保持客户端给出的顺序。</summary>
     [Fact]

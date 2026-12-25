@@ -24,8 +24,8 @@ namespace MsgAgentBridge.Capture.Services;
 [SupportedOSPlatform("windows")]
 internal static class MultiSelectCopy
 {
-    /// <summary>等待客户端写剪贴板的轮询次数。</summary>
-    private const int PollCount = 40;
+    /// <summary>一次复制共用的等待预算，包含剪贴板被占用时的等待。</summary>
+    private const int PollTimeout = 1000;
 
     /// <summary>每次轮询间隔，总等待上限约一秒。</summary>
     private const int PollDelay = 25;
@@ -62,35 +62,62 @@ internal static class MultiSelectCopy
         var before = ClipboardReader.Sequence();
         token.ThrowIfCancellationRequested();
         ClipboardReader.SendCopy();
-        var changed = false;
-        for (var i = 0; i < PollCount && !changed; i++)
+        return WaitForWeWork(before, (int)pid,
+            () => (ClipboardReader.Sequence(), ClipboardReader.OwnerProcessId(), GetForegroundWindow() == client.Handle),
+            stamp => ClipboardReader.Read(WeWorkMessageReader.FormatName, stamp, (int)pid), token);
+    }
+
+    /// <summary>等待单次复制的私有消息格式，独立于按键操作以便验证客户端分阶段写入的时序。</summary>
+    /// <param name="before">发送复制指令之前的剪贴板序号。</param>
+    /// <param name="pid">已确认的企业微信进程。</param>
+    /// <param name="inspect">读取剪贴板序号、持有进程和目标窗口是否仍在前台。</param>
+    /// <param name="read">按当前序号和源进程核对并读取私有格式，不再次触发复制。</param>
+    /// <param name="token">用户取消或本次操作超时后停止等待。</param>
+    internal static ImportBatch? WaitForWeWork(uint before, int pid,
+        Func<(uint Stamp, int Owner, bool Current)> inspect, Func<uint, byte[]?> read, CancellationToken token)
+    {
+        long started = Environment.TickCount64;
+        bool changed = false;
+        do
         {
             Thread.Sleep(PollDelay);
             token.ThrowIfCancellationRequested();
-            changed = ClipboardReader.Sequence() != before;
-        }
-        // 剪贴板必须由目标客户端写入。别人的内容一律不采信，避免把上一次复制的旧消息当成这次勾选。
-        var stamp = ClipboardReader.Sequence();
-        if (!changed || stamp == 0 || stamp == before || GetForegroundWindow() != client.Handle || ClipboardReader.OwnerProcessId() != (int)pid)
-        {
-            CaptureTrace.Step("clipboard", "miss", changed ? "clipboard-foreign" : "clipboard-unchanged");
-            return null;
-        }
-        // 只采信本次请求得到的新剪贴板，读取后还要复核来源与序号。
-        var payload = ClipboardReader.Read(WeWorkMessageReader.FormatName, stamp, (int)pid);
-        if (payload == null || stamp != ClipboardReader.Sequence() || ClipboardReader.OwnerProcessId() != (int)pid || GetForegroundWindow() != client.Handle)
-        {
-            // 只记格式个数，不记格式名以外的东西：新客户端要支持时靠这个数字判断有没有私有格式。
-            CaptureTrace.Step("clipboard", "miss", $"unknown-format formats={ClipboardReader.Names().Count}");
-            return null;
-        }
-        var messages = WeWorkMessageReader.Read(payload);
-        if (messages.Count == 0)
-        {
-            CaptureTrace.Step("clipboard", "miss", "no-messages");
-            return null;
-        }
-        return BuildWeWork(messages, token);
+            var (stamp, owner, current) = inspect();
+            if (!current)
+            {
+                CaptureTrace.Step("clipboard", "miss", "focus-lost");
+                return null;
+            }
+            if (stamp == 0 || stamp == before) continue;
+            changed = true;
+            // 清空和写入私有格式之间可能暂时没有持有者。遇到其他进程写入则立即放弃。
+            if (owner == 0) continue;
+            if (owner != pid)
+            {
+                CaptureTrace.Step("clipboard", "miss", "clipboard-foreign");
+                return null;
+            }
+            // 序号改变时，WeWork Message 可能还不可读。只重试读取，不再发 Ctrl+C。
+            var payload = read(stamp);
+            if (payload == null) continue;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (inspect() != (stamp, pid, true))
+                {
+                    CaptureTrace.Step("clipboard", "miss", "source-changed");
+                    return null;
+                }
+                var messages = WeWorkMessageReader.Read(payload);
+                if (messages.Count > 0) return BuildWeWork(messages, token);
+                CaptureTrace.Step("clipboard", "miss", "no-messages");
+                return null;
+            }
+            finally { Array.Clear(payload); }
+        } while (Environment.TickCount64 - started < PollTimeout);
+
+        CaptureTrace.Step("clipboard", "miss", changed ? "format-not-ready" : "clipboard-unchanged");
+        return null;
     }
 
     /// <summary>按勾选顺序组装企业微信消息。视频只使用原片引用，绝不把视频封面作为普通图片附带。</summary>
