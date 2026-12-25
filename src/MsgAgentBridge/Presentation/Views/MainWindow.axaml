@@ -182,7 +182,24 @@
                   <DataTemplate x:DataType="contracts:IAgent"><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/></DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0" IsVisible="{Binding SelectedAgent.RequiresProject}">
+              <Border IsVisible="{Binding ShowCodeBuddySetup}" Background="#F2F7FF" BorderBrush="#D7E5FA"
+                      BorderThickness="1" Padding="14" CornerRadius="10" Margin="0,6,0,0">
+                <StackPanel Spacing="9">
+                  <TextBlock Classes="label" Text="CodeBuddy CLI"/>
+                  <TextBlock Text="{Binding CodeBuddyMessage}" TextWrapping="Wrap" LineHeight="21" Foreground="#39516E"/>
+                  <Button Classes="tool paste" Content="一键安装 CodeBuddy CLI" HorizontalAlignment="Left"
+                          IsVisible="{Binding OfferCodeBuddyInstall}" Command="{Binding InstallCodeBuddyCommand}"/>
+                  <Button Classes="tool paste" Content="打开登录窗口" HorizontalAlignment="Left"
+                          IsVisible="{Binding OfferCodeBuddyLogin}" Command="{Binding LoginCodeBuddyCommand}"/>
+                  <Button Classes="tool" Content="取消安装" HorizontalAlignment="Left"
+                          IsVisible="{Binding InstallingCodeBuddy}" Command="{Binding CancelCodeBuddyInstallCommand}"/>
+                  <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding !Loading}">
+                    <Button Classes="tool" Content="重新检测" Command="{Binding RefreshCommand}"/>
+                    <HyperlinkButton Content="官方安装指南 ↗" NavigateUri="https://www.codebuddy.cn/docs/cli/quickstart"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0" IsVisible="{Binding ShowProjectPicker}">
                 <TextBlock Text="项目" Classes="label"/>
                 <Button Grid.Column="1" Classes="tool" Foreground="#115BD2" Padding="6,0" Margin="0,0,-6,0" Height="22"
                         IsEnabled="{Binding !Loading}" Command="{Binding ChooseFolderCommand}">
@@ -193,7 +210,7 @@
                 </Button>
               </Grid>
               <ComboBox ItemsSource="{Binding Projects}" SelectedItem="{Binding SelectedProject}" PlaceholderText="选择项目"
-                        IsVisible="{Binding SelectedAgent.RequiresProject}">
+                        IsVisible="{Binding ShowProjectPicker}">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="model:Project">
                     <StackPanel MaxWidth="460" ToolTip.Tip="{Binding}">
@@ -205,7 +222,7 @@
               </ComboBox>
               <TextBlock Text="对话" Classes="label" Margin="0,8,0,0" IsVisible="{Binding NeedsThread}"/>
               <ComboBox x:Name="ConversationPicker" ItemsSource="{Binding Conversations}" SelectedItem="{Binding SelectedConversation, Mode=TwoWay}"
-                        IsVisible="{Binding NeedsThread}" IsEnabled="{Binding !Loading}" PlaceholderText="选择对话或新建">
+                        IsVisible="{Binding NeedsThread}" IsEnabled="{Binding !Loading}" PlaceholderText="请选择对话">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="model:Conversation">
                     <StackPanel MaxWidth="460" ToolTip.Tip="{Binding}">
@@ -216,10 +233,27 @@
                 </ComboBox.ItemTemplate>
               </ComboBox>
               <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" Height="3"/>
-              <TextBlock Classes="hint" Text="{Binding AgentHint}" LineHeight="21"/>
+              <CheckBox Content="完成后自动打开对应对话" IsVisible="{Binding ShowWorkBuddyRefresh}"
+                        IsChecked="{Binding AutoRefreshWorkBuddy, Mode=TwoWay}"
+                        ToolTip.Tip="WorkBuddy AI 已运行时会先切到首页再打开对应对话。取消勾选可避免窗口切换。"/>
+              <TextBlock Classes="hint" Text="{Binding AgentHint}" LineHeight="21" IsVisible="{Binding !ShowCodeBuddySetup}"/>
             </StackPanel>
           </ScrollViewer>
           <StackPanel Grid.Row="1" Spacing="8">
+            <StackPanel IsVisible="{Binding WorkBuddyRunning}" Spacing="5">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Text="{Binding WorkBuddyTask}" VerticalAlignment="Center" FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding WorkBuddyTask}"/>
+                <Button Grid.Column="1" Classes="tool" Content="停止任务" Command="{Binding StopWorkBuddyCommand}"
+                        ToolTip.Tip="终止本次 CLI 进程，无法撤回已提交的请求。"/>
+              </Grid>
+              <TextBlock Classes="hint" Text="{Binding WorkBuddyProgress}"/>
+              <ProgressBar IsIndeterminate="True" Height="3"/>
+            </StackPanel>
+            <TextBlock Classes="hint" Text="{Binding WorkBuddyNotice}" TextWrapping="Wrap"
+                       IsVisible="{Binding WorkBuddyNotice, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            <Button Content="恢复上次 WorkBuddy 草稿" Classes="tool" Command="{Binding RestoreWorkBuddyCommand}"
+                    IsVisible="{Binding HasWorkBuddyDraft}"/>
             <TextBlock Classes="hint" Text="{Binding SendHint}" HorizontalAlignment="Center"
                        IsVisible="{Binding SendHint, Converter={x:Static ObjectConverters.IsNotNull}}"/>
             <ProgressBar IsVisible="{Binding Busy}" IsIndeterminate="True" Height="3"/>

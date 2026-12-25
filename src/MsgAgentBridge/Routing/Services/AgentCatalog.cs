@@ -17,7 +17,14 @@ internal static class AgentCatalog
     /// <returns>已发现的入口在前，未安装的适配器在后。</returns>
     internal static IReadOnlyList<IAgent> Create(Func<string, Task> copy)
     {
-        var agents = new List<IAgent> { new CodexAgent(), WorkBuddyClient.Discover(Home, Binary("node")) };
+        var agents = new List<IAgent> { new CodexAgent() };
+        // 独立 CLI 与桌面内置 ACP 各自登录、各自投递，任何失败均不切换通道重发。
+        var data = Path.Join(Home, ".workbuddy-ai");
+        var setup = new CodeBuddySetup(data, Path.Join(Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData), "MsgAgentBridge", "tools", "codebuddy"), FindCodeBuddy);
+        agents.Add(new WorkBuddyCliAgent(data, setup.Find(), setup));
+        var bundled = WorkBuddyClient.Discover(Home, Binary("node"));
+        if (bundled.IsAvailable) agents.Add(bundled);
         (string Name, string Command, string Arguments, string? Package)[] profiles =
         [
             ("Claude Code", "claude-agent-acp", "", "@agentclientprotocol/claude-agent-acp"),
@@ -89,6 +96,17 @@ internal static class AgentCatalog
             yield return "/opt/homebrew/bin";
             yield return "/usr/local/bin";
         }
+    }
+
+    /// <summary>重新扫描已有独立 CLI。桌面应用启动后 PATH 可能未更新，另查官方 Windows 原生安装目录。</summary>
+    /// <returns>可重复启动的原生命令或官方 npm 包入口，未找到时为空。</returns>
+    private static Func<ProcessStartInfo>? FindCodeBuddy()
+    {
+        var launch = Resolve("codebuddy", "@tencent-ai/codebuddy-code", "");
+        if (launch != null || !OperatingSystem.IsWindows()) return launch;
+        var exe = Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "codebuddy", "bin", "codebuddy.exe");
+        return File.Exists(exe) ? () => new ProcessStartInfo(exe) : null;
     }
 
     /// <summary>检查本地原生可执行文件，不运行探测命令。</summary>
