@@ -12,7 +12,7 @@ namespace MsgAgentBridge.Acp.Services;
 /// <param name="name">显示名称。</param>
 /// <param name="launch">每次调用均产生独立启动配置，未安装时为空。</param>
 /// <param name="command">用于向用户说明缺少的启动命令。</param>
-internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, string command) : IAgent
+internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, string command) : ICancelableAgent
 {
     /// <inheritdoc/>
     public string Name => name;
@@ -23,8 +23,14 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
     /// <summary>客户端没有 session/list 时使用的本地会话索引。每次发送前重新读取，禁止复用界面快照。</summary>
     internal Func<CancellationToken, IReadOnlyList<(Project Project, Conversation Thread)>>? LocalSessions { get; init; }
 
-    /// <summary>仅对会在握手前打印服务信息的启动方式允许跳过有限行数的非协议文本。</summary>
+    /// <summary>仅对会打印服务信息的启动方式允许跳过有限行数的启动文本。</summary>
     internal bool HasStartupBanner { get; init; }
+
+    /// <summary>兼容将原始数字请求编号按十进制字符串返回的桌面 CLI。</summary>
+    internal bool AllowStringIds { get; init; }
+
+    /// <summary>分别限制握手、会话准备和任务写入，任务执行仍受调用方的总时限约束。</summary>
+    internal TimeSpan SetupTimeout { get; init; } = Timeout.InfiniteTimeSpan;
 
     /// <inheritdoc/>
     public string Label => launch == null ? $"{Name} · 未检测到" : $"{Name} · ACP";
@@ -32,12 +38,13 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
     /// <inheritdoc/>
     public string Notice => launch == null ? $"未找到 {command}，请安装并登录后重启应用。" :
         HasStartupBanner ? "通过桌面版内置 CLI 发送，临时启动本机服务。请先登录，已授权的工具仍可运行。" :
+        LocalSessions != null ? "通过桌面版内置 CLI 发送。请先登录，已授权的工具仍可运行。" :
         "使用该 Agent 的本地权限配置。桥接器拒绝新增授权，不会禁用客户端已经允许的工具。";
 
     /// <summary>启动固定客户端，若用户已选定目录，则将其作为工作目录。</summary>
     /// <param name="project">精确工作目录，项目发现时为空。</param>
-    /// <returns>需要由调用者释放的本地连接。</returns>
-    private AcpConnection Connect(Project? project)
+    /// <returns>本次操作独享的进程配置。</returns>
+    internal ProcessStartInfo CreateStartInfo(Project? project)
     {
         if (launch == null) throw new InvalidOperationException(Notice);
         var start = launch();
@@ -47,8 +54,15 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
                 throw new InvalidOperationException("目标目录不可用，请重新选择。");
             start.WorkingDirectory = project.Root;
         }
-        return new AcpConnection(start) { HasStartupBanner = HasStartupBanner };
+        return start;
     }
+
+    private AcpConnection Connect(Project? project) => new(CreateStartInfo(project))
+    {
+        HasStartupBanner = HasStartupBanner,
+        SetupTimeout = SetupTimeout,
+        AllowStringIds = AllowStringIds
+    };
 
     /// <summary>分页枚举元数据，不能相信服务端自动按路径筛选，必须再次核对工作目录。</summary>
     /// <param name="connection">完成握手的连接。</param>
@@ -115,9 +129,14 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
     }
 
     /// <inheritdoc/>
-    public async Task<string> SendAsync(Forward draft, CancellationToken token)
+    public Task<string> SendAsync(Forward draft, CancellationToken token) => SendAsync(draft, token, null);
+
+    /// <inheritdoc/>
+    public async Task<string> SendAsync(Forward draft, CancellationToken token, IProgress<string>? progress)
     {
+        token.ThrowIfCancellationRequested();
         var text = QuotedPrompt.Build(draft);
+        progress?.Report($"正在连接 {Name}，等待 ACP 握手…");
         using var connection = Connect(draft.Project);
         await connection.InitializeAsync(token);
         if (!connection.CanSendImages && draft.Images.Count != 0)
@@ -127,6 +146,7 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
         string sessionId;
         if (draft.Target.Id is { } selected)
         {
+            progress?.Report($"正在核对并恢复 {Name} 对话…");
             if (!connection.CanLoad || (!connection.CanList && LocalSessions == null))
                 throw new InvalidOperationException("该客户端不支持核对并恢复已有会话。");
             var matches = 0;
@@ -144,24 +164,30 @@ internal sealed class AcpAgent(string name, Func<ProcessStartInfo>? launch, stri
         }
         else
         {
+            progress?.Report($"正在 {Name} 新建对话…");
             var created = await connection.RequestAsync("session/new", new JsonObject { ["cwd"] = cwd, ["mcpServers"] = mcpServers }, token);
             sessionId = created.GetProperty("sessionId").GetString()!;
             if (string.IsNullOrWhiteSpace(sessionId) ||
                 created.TryGetProperty("cwd", out var actual) && !draft.Project.Matches(actual.GetString() ?? ""))
                 throw new InvalidOperationException("客户端未确认新对话或返回了不同目录。");
         }
+        progress?.Report($"正在向 {Name} 写入任务…");
         var prompt = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text });
         foreach (var image in draft.Images)
             prompt.Add((JsonNode)new JsonObject { ["type"] = "image", ["mimeType"] = "image/png", ["data"] = Convert.ToBase64String(image) });
+        token.ThrowIfCancellationRequested();
         try
         {
-            var result = await connection.RequestAsync("session/prompt", new JsonObject { ["sessionId"] = sessionId, ["prompt"] = prompt }, token);
+            var result = await connection.RequestAsync("session/prompt", new JsonObject { ["sessionId"] = sessionId, ["prompt"] = prompt }, token,
+                written: () => progress?.Report($"任务已写入，等待 {Name} 响应…"),
+                updated: () => progress?.Report($"{Name} 已返回会话更新，等待本轮完成。请保持程序运行…"));
             if (result.GetProperty("stopReason").GetString() != "end_turn") throw new IOException("轮次未正常结束。");
             return sessionId;
         }
         catch (Exception error)
         {
-            throw new InvalidOperationException($"未确认完成，请先核对 {Name} 对话 {sessionId}，避免重复发送。", error);
+            var reason = error is TimeoutException ? "任务写入超时" : "未确认完成";
+            throw new InvalidOperationException($"{reason}，请先核对 {Name} 对话 {sessionId}，避免重复发送。", error);
         }
     }
 }

@@ -44,26 +44,37 @@ internal static class WorkBuddyClient
         if (!File.Exists(script) || !File.Exists(product)) return null;
         var runtime = BundledNode(data) ?? node;
         if (runtime == null || !Path.IsPathFullyQualified(runtime) || !File.Exists(runtime)) return null;
-        var lite = File.Exists(Path.Join(cli, "dist", "codebuddy-lite-wb.mjs"));
-        if (!lite && !File.Exists(Path.Join(cli, "dist", "codebuddy.js")) &&
-            !File.Exists(Path.Join(cli, "dist", "codebuddy-headless.js"))) return null;
+        var lite = !File.Exists(Path.Join(cli, "dist", "codebuddy.js")) &&
+            !File.Exists(Path.Join(cli, "dist", "codebuddy-headless.js"));
+        if (lite && !File.Exists(Path.Join(cli, "dist", "codebuddy-lite-wb.mjs"))) return null;
 
-        return new AcpAgent("WorkBuddy", () =>
-        {
-            // 桌面精简包单独传 --acp 会直接退出。服务仅绑定回环且保留密码认证，实际通信走标准流。
-            var start = new ProcessStartInfo(runtime)
-            {
-                ArgumentList = { script, "--serve", "--acp", "--host", "127.0.0.1", "--auth", "password" }
-            };
-            start.Environment["ACC_PRODUCT_CONFIG_PATH"] = product;
-            start.Environment["WORKBUDDY_CONFIG_DIR"] = data;
-            if (lite) start.Environment["CODEBUDDY_FORCE_LITE_WB_BUNDLE"] = "1";
-            return start;
-        }, script)
+        return new AcpAgent("WorkBuddy", () => Start(runtime, script, product, data, lite), script)
         {
             LocalSessions = new WorkBuddySessions(Path.Join(data, "projects")).Read,
-            HasStartupBanner = true
+            HasStartupBanner = lite,
+            AllowStringIds = true,
+            SetupTimeout = TimeSpan.FromSeconds(30)
         };
+    }
+
+    /// <summary>完整版直接在标准流上运行 ACP。只有精简包需要同时启动受密码保护的回环服务。</summary>
+    private static ProcessStartInfo Start(string runtime, string script, string product, string data, bool lite)
+    {
+        var start = new ProcessStartInfo(runtime) { ArgumentList = { script } };
+        start.Environment["ACC_PRODUCT_CONFIG_PATH"] = product;
+        start.Environment["WORKBUDDY_CONFIG_DIR"] = data;
+        if (lite)
+        {
+            start.Environment["CODEBUDDY_FORCE_LITE_WB_BUNDLE"] = "1";
+            foreach (var arg in new[] { "--serve", "--acp", "--host", "127.0.0.1", "--auth", "password" })
+                start.ArgumentList.Add(arg);
+        }
+        else
+        {
+            start.Environment.Remove("CODEBUDDY_FORCE_LITE_WB_BUNDLE");
+            start.ArgumentList.Add("--acp");
+        }
+        return start;
     }
 
     /// <summary>仅读取客户端选定的 Node 版本号，不将版本标记解释为相对路径或命令。</summary>

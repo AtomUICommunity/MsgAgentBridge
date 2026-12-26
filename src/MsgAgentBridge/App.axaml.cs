@@ -52,6 +52,7 @@ public partial class App : Application
                 throw new InvalidOperationException("无法访问系统剪贴板。")).SetTextAsync(text));
             var vm = new MainViewModel(agents, new DesktopImporter(window), uri => window.Launcher.LaunchUriAsync(uri));
             window.DataContext = vm;
+            window.Activated += (_, _) => vm.CheckCodeBuddyOnReturn();
             // 桌面生命周期会自动显示 MainWindow。登录启动时暂不指定，首次打开再绑定。
             bool tray = OperatingSystem.IsWindows() && desktop.Args?.Contains(WindowsStartup.TrayArgument) == true;
             if (!tray) desktop.MainWindow = window;

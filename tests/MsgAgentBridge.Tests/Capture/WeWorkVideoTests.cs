@@ -106,6 +106,8 @@ public sealed class WeWorkVideoTests : IDisposable
         var other = new SimulatedDesktop { Name = "other" };
         using var vm = new MainViewModel([other, desktop], other);
         await vm.FromToolbarAsync(0, batch);
+        Assert.False(vm.SendCommand.CanExecute(null));
+        Assert.Contains("仅支持 Codex", vm.SendHint);
         await vm.SendCommand.ExecuteAsync(null);
         Assert.Empty(other.Pending);
         Assert.Contains("仅支持 Codex", vm.Status);
@@ -121,6 +123,11 @@ public sealed class WeWorkVideoTests : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         while (vm.Loading) await Task.Delay(10, timeout.Token);
         vm.SelectedConversation = vm.Conversations[0];
+        Assert.True(vm.SendCommand.CanExecute(null));
+        vm.RemoveLocalFileCommand.Execute(attachment);
+        Assert.False(vm.SendCommand.CanExecute(null));
+        vm.LocalFiles.Add(attachment);
+        Assert.True(vm.SendCommand.CanExecute(null));
         await vm.SendCommand.ExecuteAsync(null);
         var draft = Assert.Single(desktop.Pending);
         Assert.Same(attachment, Assert.Single(draft.LocalFiles));

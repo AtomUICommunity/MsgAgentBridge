@@ -23,6 +23,9 @@ public interface IAgent
     /// <summary>协议投递和编辑器交接必须选择本地根；通用复制由用户在外部选择。</summary>
     bool RequiresProject => true;
 
+    /// <summary>是否可从界面新建目标会话。仅能恢复已有会话的入口不提供新建选项。</summary>
+    bool CanCreateConversation => true;
+
     /// <summary>当前客户端的安全和能力提示，发送前必须可以查看。</summary>
     string Notice => "图文会保存到目标对话。";
 
@@ -42,4 +45,10 @@ public interface IAgent
     /// <param name="token">取消等待；不保证已提交的轮次被撤销。</param>
     /// <returns>最终线程标识。</returns>
     Task<string> SendAsync(Forward draft, CancellationToken token);
+}
+
+/// <summary>支持在发送期间报告进度并由用户停止等待的客户端。停止等待无法撤回已交付的内容。</summary>
+internal interface ICancelableAgent : IAgent
+{
+    Task<string> SendAsync(Forward draft, CancellationToken token, IProgress<string>? progress);
 }

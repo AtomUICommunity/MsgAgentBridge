@@ -6,6 +6,7 @@ using MsgAgentBridge.Capture.Models;
 using MsgAgentBridge.Capture.Services;
 using MsgAgentBridge.Routing.Contracts;
 using MsgAgentBridge.Routing.Models;
+using MsgAgentBridge.WorkBuddy.Services;
 
 namespace MsgAgentBridge.Presentation.ViewModels;
 
@@ -16,8 +17,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Func<Uri, Task<bool>>? openThread;
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? query;
+    private CancellationTokenSource? sending;
     private IAgent? selectedAgent;
     private Project? selectedProject;
+    private Conversation? selectedConversation;
 
     /// <summary>悬浮按钮在当前批次提取过程中提供取消入口并显示已核实数量。</summary>
     [ObservableProperty]
@@ -29,12 +32,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>注册候选客户端和由视图层提供的显式导入能力，初始化时不读剪贴板。</summary>
     /// <param name="agents">按优先级排列的候选客户端，默认选择第一个检测到的入口。</param>
     /// <param name="importer">用户触发的系统输入接口。</param>
-    /// <param name="openThread">只打开已核实入队的对话标识，链接不包含原文或图片。</param>
+    /// <param name="openThread">通过系统协议定位已确认的对话。链接仅包含固定路由和经过校验的标识。</param>
     public MainViewModel(IReadOnlyList<IAgent> agents, IImporter importer, Func<Uri, Task<bool>>? openThread = null)
     {
         Agents = agents;
         this.importer = importer;
-        LocalFiles.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasLocalFiles));
+        Pictures.CollectionChanged += (_, _) => NotifySendStateChanged();
+        LocalFiles.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasLocalFiles));
+            NotifySendStateChanged();
+        };
         this.openThread = openThread;
         selectedAgent = agents.FirstOrDefault(agent => agent.IsAvailable);
     }
@@ -57,12 +65,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Receipt = "";
                 ReceiptLink = null;
                 _ = LoadAsync(null);
+                NotifySendStateChanged();
             }
         }
     }
 
     /// <summary>手动交接不展示无法核实的历史会话选择器。</summary>
-    public bool NeedsThread => SelectedAgent?.Manual == false;
+    public bool NeedsThread => !ShowCodeBuddySetup && SelectedAgent?.Manual == false;
 
     /// <summary>最终按钮描述真实操作，复制文本时避免声称已投递。</summary>
     public string SendLabel => SelectedAgent?.Manual == true
@@ -70,7 +79,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         : "发送";
 
     /// <summary>随客户端切换解释目录归属、能力和权限差异。</summary>
-    public string AgentHint => SelectedConversation?.DirectoryOnly == true
+    public string AgentHint => SelectedAgent is WorkBuddyCliAgent && SelectedConversation is { Id: null }
+        ? "新对话在 CLI 完成后才会出现在 WorkBuddy。登记前会备份本地数据库。执行进度请在这里查看。"
+        : SelectedConversation?.DirectoryOnly == true
         ? $"此对话按目录匹配，请核对工作目录。{SelectedAgent?.Notice}"
         : SelectedAgent?.Notice ?? "";
 
@@ -80,7 +91,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         get => selectedProject;
         set
         {
-            if (SetProperty(ref selectedProject, value)) _ = LoadAsync(value, false);
+            if (!SetProperty(ref selectedProject, value)) return;
+            _ = LoadAsync(value, false);
+            NotifySendStateChanged();
+        }
+    }
+
+    /// <summary>只有当前列表里的选项才代表明确选择。不同项目的「新建」记录值相同，不能沿用。</summary>
+    public Conversation? SelectedConversation
+    {
+        get => selectedConversation;
+        set
+        {
+            if (value != null && !Conversations.Any(item => ReferenceEquals(item, value))) value = null;
+            if (!SetProperty(ref selectedConversation, value)) return;
+            OnPropertyChanged(nameof(AgentHint));
+            NotifySendStateChanged();
         }
     }
 
@@ -95,15 +121,68 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private IReadOnlyList<Project> projects = [];
     [ObservableProperty] private IReadOnlyList<Conversation> conversations = [];
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(AgentHint))] private Conversation? selectedConversation;
     [ObservableProperty] private string quote = "";
     [ObservableProperty] private string instruction = "";
     [ObservableProperty] private string status = "仅在你点击粘贴或导入时读取内容。";
     [ObservableProperty] private bool busy;
+    [ObservableProperty] private bool canStopSending;
     [ObservableProperty] private bool loading;
     [ObservableProperty] private bool floating = OperatingSystem.IsWindows();
     [ObservableProperty] private string receipt = "";
     [ObservableProperty] private Uri? receiptLink;
+
+    /// <summary>按钮和命令共用投递前置条件。加载和发送期间保留原有进度提示。</summary>
+    public bool CanSend => !Busy && !Loading && SendBlockReason == null;
+
+    /// <summary>在按钮旁提示缺少的操作，避免被粘贴或列表加载的状态消息覆盖。</summary>
+    public string? SendHint => Busy || Loading ? null : SendBlockReason ??
+        (NeedsThread && SelectedConversation is { Id: null } ? "点击「发送」将在当前项目中新建对话。" : null);
+
+    private string? SendBlockReason
+    {
+        get
+        {
+            if (SelectedAgent is not { } agent) return "请选择 AI 客户端。";
+            if (agent is WorkBuddyCliAgent && WorkBuddyRunning) return "可继续编辑下一条，当前任务结束后可发送。";
+            if (ShowCodeBuddySetup) return "请先完成上方的客户端设置。";
+            if (!agent.IsAvailable) return $"未检测到 {agent.Name}，请检查安装或选择其他客户端。";
+            if (HasLocalFiles && !agent.DesktopQueue)
+                return "本机文件引用仅支持 Codex，请切换客户端或移除文件引用。";
+            if (agent.Manual && Pictures.Count > 0)
+                return "手动交接只支持文本，请移除图片或选择可直接接收图片的 Agent。";
+            if (agent.RequiresProject && (SelectedProject == null || !Projects.Contains(SelectedProject)))
+                return agent.Manual ? "请选择要打开的目录。" : "请先选择项目或目录。";
+            if (!agent.CanCreateConversation && SelectedConversation?.Id == null)
+                return Conversations.Count == 0 ? "请先在桌面端创建对话并完成首轮，再刷新。" : "请选择已有对话。";
+            if (!agent.Manual && (SelectedConversation == null || !Conversations.Contains(SelectedConversation)))
+                return Conversations.Count switch
+                {
+                    0 => "未能加载对话，请刷新后重试。",
+                    1 => "请在对话列表中选择「在此项目中新建对话」。",
+                    _ => "请选择已有对话或新建对话。"
+                };
+            if (string.IsNullOrWhiteSpace(Quote) && Pictures.Count == 0 && !HasLocalFiles)
+                return "请先添加聊天内容。";
+            return null;
+        }
+    }
+
+    private void NotifySendStateChanged()
+    {
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(SendHint));
+        SendCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnBusyChanged(bool value) => NotifySendStateChanged();
+    partial void OnLoadingChanged(bool value) => NotifySendStateChanged();
+    partial void OnQuoteChanged(string value) => NotifySendStateChanged();
+    partial void OnProjectsChanged(IReadOnlyList<Project> value) => NotifySendStateChanged();
+    partial void OnConversationsChanged(IReadOnlyList<Conversation> value)
+    {
+        SelectedConversation = null;
+        NotifySendStateChanged();
+    }
 
     /// <summary>刷新当前客户端的项目列表，避免沿用旧的投递目标。</summary>
     [RelayCommand]
@@ -112,7 +191,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>切换项目时清空旧会话，异步结果仅写回发起请求的当前选择。</summary>
     /// <param name="project">请求的项目，清空选择时为空。</param>
     /// <param name="reload">是否重载完整项目列表。</param>
-    private async Task LoadAsync(Project? project, bool reload = true)
+    /// <param name="install">仅在用户主动点击安装后允许下载独立 CLI。</param>
+    private async Task LoadAsync(Project? project, bool reload = true, bool install = false)
     {
         query?.Cancel();
         query = null;
@@ -121,6 +201,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Loading = false;
         if (reload)
         {
+            SetCodeBuddyStep(CodeBuddyStep.Hidden);
             SetProperty(ref selectedProject, null, nameof(SelectedProject));
             Projects = [];
         }
@@ -134,10 +215,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (project == null)
             {
+                if (agent is WorkBuddyCliAgent { Setup: { } setup } cli)
+                {
+                    Status = "正在准备 WorkBuddy AI…";
+                    if (!await PrepareCodeBuddyAsync(cli, setup, request, install))
+                    {
+                        if (query == request) Status = "WorkBuddy AI 尚未就绪，聊天内容已保留。";
+                        return;
+                    }
+                }
                 var items = await Task.Run(() => agent.ProjectsAsync(request.Token));
                 if (query != request) return;
                 Projects = items;
-                Status = !agent.RequiresProject ? agent.Notice :
+                Status = agent is WorkBuddyCliAgent { Setup: not null }
+                    ? items.Count == 0 ? agent.CanCreateConversation ? "CLI 已登录，可选择本机目录新建对话。"
+                        : "CLI 已登录。请在 WorkBuddy AI 完成首轮对话，等待标题生成后刷新。" :
+                        $"CodeBuddy CLI 已登录，已加载 {items.Count} 个目录。请选择项目。"
+                    : !agent.RequiresProject ? agent.Notice :
                     items.Count == 0 ? "未列出项目，请用「选择目录」指定本地项目。" :
                     agent.Name == "Codex" ? $"已加载 {items.Count(p => p.Id != null)} 个项目、{items.Count(p => p.Id == null)} 个独立目录。请选择项目。" :
                     $"已加载 {items.Count} 个目录，请选择项目。";
@@ -146,8 +240,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 var items = await Task.Run(() => agent.ConversationsAsync(project, request.Token));
                 if (query != request) return;
-                Conversations = [new("＋ 在此项目中新建对话"), .. items];
-                Status = agent.Manual ? agent.Notice : $"可续发 {items.Count} 个已有对话，也可新建对话。";
+                Conversations = agent.CanCreateConversation ? [new(agent is WorkBuddyCliAgent
+                    ? "＋ 在此项目中新建对话（实验性）" : "＋ 在此项目中新建对话"), .. items] : items;
+                Status = agent.Manual ? agent.Notice : !agent.CanCreateConversation
+                    ? $"可续发 {items.Count} 个已有对话。请先在桌面端完成首轮。"
+                    : $"可续发 {items.Count} 个已有对话，也可新建对话。";
             }
         }
         catch (Exception e)
@@ -381,40 +478,40 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Pictures.Clear();
     }
 
-    /// <summary>点击发送时校验目标并提交当前图文。提交失败保留草稿，支持接收回执的客户端无需等待回答。</summary>
+    /// <summary>只结束本次等待及专用进程，不能撤回客户端已经收到的请求。</summary>
     [RelayCommand]
+    private async Task StopSendingAsync()
+    {
+        if (sending is not { } current) return;
+        CanStopSending = false;
+        Status = "正在停止等待，请核对目标对话…";
+        await current.CancelAsync();
+    }
+
+    /// <summary>点击发送时校验目标并提交当前图文。提交失败保留草稿，支持接收回执的客户端无需等待回答。</summary>
+    [RelayCommand(CanExecute = nameof(CanSend), AllowConcurrentExecutions = true)]
     private async Task SendAsync()
     {
         if (Busy || Loading) return;
-        if (string.IsNullOrWhiteSpace(Quote) && Pictures.Count == 0 && LocalFiles.Count == 0) { Status = "请先添加聊天内容。"; return; }
-        if (SelectedAgent is not { } agent) return;
-        // 本机路径可能包含账号信息，不能在切换到其它客户端后随聊天文本带出。
-        if (LocalFiles.Count != 0 && !agent.DesktopQueue)
-        {
-            Status = "本机文件引用仅支持 Codex，请切换客户端或移除文件引用。";
-            return;
-        }
-        if (agent.Manual && Pictures.Count > 0)
-        {
-            Status = "手动交接只支持文本，请移除图片或选择可直接接收图片的 Agent。";
-            return;
-        }
-        if (agent.RequiresProject && (SelectedProject == null || !Projects.Contains(SelectedProject)) ||
-            !agent.Manual && (SelectedConversation == null || !Conversations.Contains(SelectedConversation)))
-        {
-            Status = agent.Manual ? "请选择要打开的目录。" : "请选择项目及目标对话。";
-            return;
-        }
+        // 直接调用 ExecuteAsync 也要校验，不能绕过按钮状态或把本机路径交给其他客户端。
+        if (SendBlockReason is { } reason) { Status = reason; return; }
+        var agent = SelectedAgent!;
         var project = SelectedProject ?? new Project("手动选择", "");
         var target = agent.Manual ? new Conversation("在目标客户端手动选择对话") : SelectedConversation!;
         var draft = new Forward(project, target, Quote, Instruction, Pictures.Select(p => p.Bytes).ToArray())
         {
             LocalFiles = LocalFiles.ToArray()
         };
+        // 独立 CLI 拥有自己的停止入口和进度，不占用导入、编辑及其他客户端的忙碌状态。
+        if (agent is WorkBuddyCliAgent cli)
+        {
+            await RunWorkBuddyAsync(cli, draft);
+            return;
+        }
         Busy = true;
 
-        Status = agent.Manual ? "正在复制文本…" : agent.DesktopQueue
-            ? $"正在核对目标并提交给 {agent.Name}…" : $"等待 {agent.Name} 完成，请保持程序运行…";
+        Status = agent.Manual ? "正在复制文本…" : agent.DesktopQueue ? $"正在核对目标并提交给 {agent.Name}…" :
+            agent is ICancelableAgent ? $"正在连接 {agent.Name}…" : $"等待 {agent.Name} 完成，请保持程序运行…";
         Receipt = "";
         ReceiptLink = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -427,7 +524,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Status = await agent.SendAsync(draft, timeout.Token);
                 return;
             }
-            var id = await Task.Run(() => agent.SendAsync(draft, timeout.Token));
+            string id;
+            if (agent is ICancelableAgent cancelable)
+            {
+                sending = timeout;
+                CanStopSending = true;
+                var progress = new Progress<string>(message =>
+                {
+                    if (sending == timeout && !timeout.IsCancellationRequested) Status = message;
+                });
+                try
+                {
+                    id = await Task.Run(() => cancelable.SendAsync(draft, timeout.Token, progress));
+                }
+                finally
+                {
+                    sending = null;
+                    CanStopSending = false;
+                }
+            }
+            else id = await Task.Run(() => agent.SendAsync(draft, timeout.Token));
             if (agent.DesktopQueue)
             {
                 // 入队已确认。打开失败也不能再发同一批内容，保留直达原对话的链接供用户重试。
