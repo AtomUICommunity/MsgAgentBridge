@@ -15,7 +15,7 @@
   <a href="#supported-clients">Supported clients</a> ·
   <a href="https://github.com/AtomUICommunity/MsgAgentBridge/issues">Report an issue</a> ·
   <a href="#acknowledgments">Acknowledgments</a> ·
-  <a href="LICENSE">MIT</a>
+  <a href="LICENSE">MITNC-1.0</a>
 </p>
 
 When your team works out requirements in a group chat, **MsgAgentBridge** brings the discussion into your development project. Select messages and images, review them together, then send them to Codex or an AI client that supports the Agent Client Protocol (ACP). You can pick up an existing conversation or start a new one.
@@ -157,4 +157,4 @@ Thank you to the authors, maintainers, and contributors of the projects that mak
 
 ## License
 
-The original source code of MsgAgentBridge is available under the [MIT License](LICENSE). Third-party dependencies retain their own licenses. Release packages include the license supplied by AtomUI in `AtomUI-LICENSE.txt`.
+The original code of MsgAgentBridge is source-available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and other specified parties. See the license for the full terms of use, modification and redistribution. Third-party dependencies retain their own licenses. Release packages include the license supplied by AtomUI in `AtomUI-LICENSE.txt`.
