@@ -15,7 +15,7 @@
   <a href="#支持的客户端">支持的客户端</a> ·
   <a href="https://github.com/AtomUICommunity/MsgAgentBridge/issues">反馈问题</a> ·
   <a href="#开源致谢">开源致谢</a> ·
-  <a href="LICENSE">MIT</a>
+  <a href="LICENSE">MITNC-1.0</a>
 </p>
 
 需求在群里聊，代码在项目里写。**中间商**把两边接起来，省去逐条复制消息、整理截图和重新描述需求的工夫。你可以把选中的图文发给 Codex 或支持 ACP 的 AI 客户端，继续项目里的已有对话，也可以新建对话。
@@ -155,4 +155,4 @@ dotnet run --project src/MsgAgentBridge
 
 ## 许可证
 
-中间商（MsgAgentBridge）的原创代码采用 [MIT 许可证](LICENSE)。第三方依赖各自遵循原项目的许可证。发布包中的 `AtomUI-LICENSE.txt` 收录了 AtomUI 随包提供的许可文本。
+中间商（MsgAgentBridge）的原创代码采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) 许可公开源码。第 2 条明确排除 Anthropic 等特定主体。使用、修改和再分发须遵守完整许可条款。第三方依赖各自遵循原项目的许可证。发布包中的 `AtomUI-LICENSE.txt` 收录了 AtomUI 随包提供的许可文本。

@@ -6,7 +6,7 @@
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <ApplicationIcon>Assets/Bridge.ico</ApplicationIcon>
     <Version>1.6.15</Version>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -21,7 +21,7 @@
     <Compile Include="../../tests/AotSmoke.cs" Link="AotSmoke.cs" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../LICENSE" Link="LICENSE" Pack="true" PackagePath="/" CopyToPublishDirectory="PreserveNewest" />
     <AvaloniaResource Include="Assets/Bridge.png" />
     <None Update="Capture/Native/*" CopyToOutputDirectory="PreserveNewest" />
     <!-- Rx 6 的 Windows 资产会额外引用 WindowsDesktop，Rx 7 将桌面扩展拆至独立包。 -->
